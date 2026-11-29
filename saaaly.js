@@ -3425,6 +3425,18 @@ const isoMin = (ms) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
 
 /** Usean aseman tuntihavainnot (timevaluepair). fmisid voi toistua; timestep=60 antaa arvot tasatunneilta. */
 /** Lähimpien asemien havainnot koordinaateista (latlon + maxlocations): varahaku, jos asematunniste ei palauta mitään. */
+/** Paikkakunnan asemat nimellä (place=Rovaniemi): toinen varahaku, jos koordinaattihaku ei löydä mitään. */
+function obsPlaceUrl(place, startMs, endMs, maxLocations = 5) {
+  const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
+  q.set('place', place);
+  q.set('maxlocations', String(maxLocations));
+  q.set('parameters', OBS_PARAMS.join(','));
+  q.set('timestep', '60');
+  q.set('starttime', isoMin(startMs));
+  q.set('endtime', isoMin(endMs));
+  return `${OBS_WFS}?${q.toString()}`;
+}
+
 function obsNearestUrl(lat, lon, startMs, endMs, maxLocations = 5) {
   const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
   q.set('latlon', `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`);
@@ -3860,7 +3872,7 @@ function accuracyInfo(sum, { names = MODEL_NAMES } = {}) {
     data: { days, near: near.temp.mae, tomorrow: tomorrow.temp.n >= MIN_PAIRS ? tomorrow.temp.mae : null, pod: p.hits + p.misses >= MIN_WET ? p.pod : null, precision: p.hits + p.misses >= MIN_WET ? p.precision : null, best: best ? { key: best.key, name: names[best.key] || best.key, mae: best.mae, blendMae: best.blendMae } : null, vs },
   };
 }
-return { VALIDATION_URL, SUMMARY_VERSION, HOUR_MS, HORIZON_H, WET_MM, KEEP_DAYS, WINDOW_DAYS, MIN_DAYS, LEADS, STATIONS, epochHour, hourIso, utcDay, hourKeys, snapshotStation, OBS_WFS, OBS_PARAMS, obsNearestUrl, obsSeriesUrl, parseObsSeries, mergeObs, obsIndex, leadBucket, accumulate, finalize, buildSummary, parseSummary, fetchAccuracy, mergeLeads, accuracyInfo };
+return { VALIDATION_URL, SUMMARY_VERSION, HOUR_MS, HORIZON_H, WET_MM, KEEP_DAYS, WINDOW_DAYS, MIN_DAYS, LEADS, STATIONS, epochHour, hourIso, utcDay, hourKeys, snapshotStation, OBS_WFS, OBS_PARAMS, obsPlaceUrl, obsNearestUrl, obsSeriesUrl, parseObsSeries, mergeObs, obsIndex, leadBucket, accumulate, finalize, buildSummary, parseSummary, fetchAccuracy, mergeLeads, accuracyInfo };
 })();
 
 // ---- advice.js ----
@@ -11430,7 +11442,7 @@ const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
 const VERSION = '1.1.0';
-const BUILD = '1b67df4f44'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const BUILD = '96591848e7'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

@@ -35,7 +35,7 @@ import { fetchAll } from '../js/weather.js';
 import { blendForecast } from '../js/blend.js';
 import { MODELS } from '../js/models.js';
 import { makeDemoFetch } from '../js/demo.js';
-import { STATIONS, HOUR_MS, KEEP_DAYS, epochHour, utcDay, snapshotStation, obsSeriesUrl, obsNearestUrl, parseObsSeries, mergeObs, buildSummary } from '../js/validation.js';
+import { STATIONS, HOUR_MS, KEEP_DAYS, epochHour, utcDay, snapshotStation, obsSeriesUrl, obsNearestUrl, obsPlaceUrl, parseObsSeries, mergeObs, buildSummary } from '../js/validation.js';
 
 export const OBS_HOURS = 30;
 const MAX_XML = 15_000_000;
@@ -117,8 +117,13 @@ export async function fillNearest(fetchFn, stations, obs, startMs, endMs, warn) 
   for (const st of stations) {
     if (has(obs[st.fmisid])) continue;
     try {
-      const xml = await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs));
-      const got = parseObsSeries(xml);
+      let xml = await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs));
+      let got = parseObsSeries(xml);
+      // Koordinaattihaku voi palauttaa tyhjän tuloksen; silloin paikkakunnan nimellä (ensimmäinen sana: "Rovaniemi lentoasema" -> Rovaniemi)
+      if (!Object.values(got).some(has)) {
+        xml = await getText(fetchFn, obsPlaceUrl(st.name.split(' ')[0], startMs, endMs));
+        got = parseObsSeries(xml);
+      }
       // Lähin asema, jolla on dataa (ei sama tyhjä tunniste), enintään NEAREST_KM päässä
       const cands = Object.entries(got)
         .filter(([id, v]) => Number(id) !== st.fmisid && has(v))
