@@ -62,7 +62,7 @@ jobs:
 
       - name: Asenna Playwright ja Chromium
         run: |
-          pip install playwright==1.49.1
+          pip install playwright==1.49.1 pillow
           python -m playwright install --with-deps chromium
 
       - name: Selaintestit
