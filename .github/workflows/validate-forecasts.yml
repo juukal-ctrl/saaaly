@@ -44,8 +44,9 @@ jobs:
           set -uo pipefail
           dir="$RUNNER_TEMP/data"
           mkdir -p "$dir"
-          git ls-remote --exit-code --heads origin validation-data >/dev/null
-          rc=$?
+          # Actions ajaa bashin -e-tilassa: paluukoodi otetaan talteen ||-rakenteella, ettei puuttuva haara (koodi 2) pysäytä skriptiä
+          rc=0
+          git ls-remote --exit-code --heads origin validation-data >/dev/null || rc=$?
           if [ "$rc" -eq 2 ]; then
             echo "Haaraa validation-data ei vielä ole: ensimmäinen ajo"
             echo "ok=true" >> "$GITHUB_OUTPUT"
