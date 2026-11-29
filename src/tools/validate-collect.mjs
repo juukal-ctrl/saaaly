@@ -117,7 +117,8 @@ export async function fillNearest(fetchFn, stations, obs, startMs, endMs, warn) 
   for (const st of stations) {
     if (has(obs[st.fmisid])) continue;
     try {
-      const got = parseObsSeries(await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs)));
+      const xml = await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs));
+      const got = parseObsSeries(xml);
       // Lähin asema, jolla on dataa (ei sama tyhjä tunniste), enintään NEAREST_KM päässä
       const cands = Object.entries(got)
         .filter(([id, v]) => Number(id) !== st.fmisid && has(v))
@@ -126,7 +127,7 @@ export async function fillNearest(fetchFn, stations, obs, startMs, endMs, warn) 
       const best = cands[0];
       if (!best || best.d > NEAREST_KM) {
         const list = Object.entries(got).map(([id, v]) => `${v.name || '?'} ${id}${v.lat != null ? ` ${Math.round(km(st.lat, st.lon, v.lat, v.lon))} km` : ''}${has(v) ? '' : ' (tyhjä)'}`).join(', ');
-        warn(`${st.name} (${st.fmisid}): ei korvaavaa havaintoasemaa ${NEAREST_KM} km sisällä; lähimmät: ${list || 'ei yhtään'}`);
+        warn(`${st.name} (${st.fmisid}): ei korvaavaa havaintoasemaa ${NEAREST_KM} km sisällä; lähimmät: ${list || `ei yhtään (vastauksen alku: ${xml.replace(/\s+/g, ' ').slice(0, 220)})`}`);
         continue;
       }
       obs[st.fmisid] = best.o;
