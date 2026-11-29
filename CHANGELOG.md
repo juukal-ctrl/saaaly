@@ -1,5 +1,12 @@
 # Muutosloki
 
+## 1.1.0 – Parhaat ajat ja ennusteiden osuvuuden mittaus
+
+- **Parhaat ajat.** Tunnit-sivulla kerrotaan paras aika kävelylle, lenkille ja pyöräilylle tänään tai huomenna ("klo 15–17 · hyvä"). Napautus kertoo perustelut (kuivaa, tuuli heikkenee, pakkasta −8°, tuntuu −14°, pimeää) ja varaukset ("sade voi alkaa jo klo 16 mallista riippuen"). Laskenta on sääntöpohjainen: sade, tuuli ja puuskat, tuntuva lämpötila, liukkaus, pimeys, ukkonen, ilmanlaatu ja siitepöly; pyöräily on tuulelle herkin, lenkki kestää kylmää paremmin. Jos hyvää aikaa ei ole, sovellus sanoo sen ja kertoo vähiten huonon hetken. Ilmatieteen laitoksen varoitus näytetään aina ensin.
+- Chat vastaa samalla laskennalla: "Milloin paras aika lenkille?", "Kannattaako pyöräillä töihin huomenna aamulla?". Gemini saa samat ajat.
+- **Ennusteiden osuvuuden mittaus alkoi.** GitHub Actions tallentaa kuuden tunnin välein kymmenen sääaseman ennusteet ja vertaa niitä myöhemmin havaintoihin. Varmuus-sivun kortti "SääÄlyn osuvuus" kertoo tulokset, kun vertailudataa on kaksi viikkoa ("lämpötila osui keskimäärin ±1,1°", "kun satoi, sade oli ennusteessa 8 kertaa 10:stä", vertailu parhaaseen yksittäiseen malliin). Chat kertoo saman.
+- Korjaus: "Milloin kannattaa lähteä ulos?" ei enää tarkoita Lahtea.
+
 ## 1.0.1 – Kesäaika, rehellisempi Varmuus ja automaattiset testit
 
 - **Kesä- ja talviaika.** Ennusteen tunnit haetaan nyt UTC-aikaleimoina, ja paikallinen aika lasketaan jokaiselle tunnille erikseen. Kellonsiirron jälkeiset tunnit ovat oikeassa kohdassa, eikä syksyn toistuva tunti (klo 3 kahdesti) sekoita aikajanaa. Uudet regressiotestit kattavat kevään ja syksyn siirtopäivät.

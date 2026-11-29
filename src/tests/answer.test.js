@@ -206,11 +206,13 @@ test('pukeutuminen: lämpötilan, sateen ja tuulen mukaan', async () => {
 
 test('ulkoilu: paras hetki välttää sateen eikä ehdota sateista aikaa', async () => {
   const t = await ask('Milloin on paras hetki lenkille huomenna?');
-  const m = t.match(/Paras ajankohta lenkille huomenna: \*\*klo (\d\d)–(\d\d)\*\*/);
+  const m = t.match(/\*\*Paras aika lenkille huomenna klo (\d+)–(\d+)\.\*\*/);
   assert.ok(m, t);
   const h = +m[1];
+  const e = +m[2];
   assert.ok(!(h >= 6 && h <= 9), 'sateen aikaa ei saa ehdottaa: ' + t);
-  assert.ok(h >= 10 && h <= 18 && h !== 15, 'päiväsaikaan, ei kovan tuulen tuntina: ' + t);
+  assert.ok(h >= 10 && e <= 18 && !(h <= 15 && e > 15), 'päiväsaikaan, ei kovan tuulen tuntina: ' + t);
+  assert.match(t, /Kuivaa/);
   assert.match(t, /Vältä klo 07–10: silloin sataa/);
 });
 
@@ -460,4 +462,13 @@ test('suosikit: suosikin nimi ratkeaa ilman paikkahakua ja voittaa samannimisen 
   const plain = [];
   await answerQuestion('Millainen sää on Oulussa?', ctxFor({ calls: plain }));
   assert.deepEqual(plain, [['forecastFor', 'Oulu']]);
+});
+
+test('lähteä-verbi ei ole paikka (Lahti), oikeat Lahden muodot ovat', () => {
+  for (const q of ['Milloin kannattaa lähteä ulos?', 'Milloin lähden lenkille?', 'Lähteekö sade iltaan mennessä?']) {
+    assert.deepEqual(parseQuestion(q).places, [], q);
+  }
+  for (const q of ['Sataako Lahdessa?', 'Entä Lahteen huomenna?']) {
+    assert.equal(parseQuestion(q).places[0]?.offline?.name, 'Lahti', q);
+  }
 });

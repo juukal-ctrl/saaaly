@@ -2522,7 +2522,7 @@ return { RANGES, monotonePath, meteogram };
 
 // ---- sources.js ----
 __m['sources'] = (() => {
-// sources.js: valinnaisten ulkoisten tietolähteiden hallinta (tutkaennuste, varoitukset, ilmanlaatu).
+// sources.js: valinnaisten ulkoisten tietolähteiden hallinta (tutkaennuste, varoitukset, ilmanlaatu, ennusteiden osuvuus).
 // Periaate: lähde saa epäonnistua hiljaa. Käyttäjälle ei näytetä virheilmoituksia, ja epäonnistunutta lähdettä ei kokeilla heti uudelleen
 // (porrastettu odotus 15 min, 1 h, 6 h, 24 h). Tila näkyy vain "Tietoja ja tietolähteet" -näkymässä ja diagnostiikassa.
 // Selaimesta ei voi erottaa CORS-estoa verkkovirheestä, joten kaikki "ei vastannut" -tapaukset käsitellään samalla tavalla.
@@ -2550,6 +2550,13 @@ const SOURCE_INFO = {
     url: 'https://www.ilmatieteenlaitos.fi/avoin-data',
     license: 'CC BY 4.0',
     note: 'Lähimmän sääaseman mitattu lämpötila: vertailukohta ennusteelle (Varmuus-sivu).',
+  },
+  accuracy: {
+    name: 'Ennusteiden osuvuus',
+    provider: 'SääÄlyn oma mittaus (GitHub), havainnot Ilmatieteen laitokselta',
+    url: 'https://raw.githubusercontent.com/juukal-ctrl/saaaly/validation-data/summary.json',
+    license: 'Havainnot CC BY 4.0 (Ilmatieteen laitos)',
+    note: 'Kuinka hyvin SääÄlyn ennuste on osunut: ennuste tallennetaan kuuden tunnin välein kymmenelle sääasemalle ja verrataan myöhemmin mitattuun (Varmuus-sivu ja chat).',
   },
   radarmap: {
     name: 'Tutkakartta',
@@ -2952,6 +2959,2265 @@ function airUsable(entry, key, now) {
 return { AIR_BASE, AIR_TTL, AIR_MAX_AGE, POLLEN, AIR_VARS, airUrl, parseAir, fetchAir, AQI_CLASSES, aqiLevel, dominantPollutant, POLLEN_WORDS, pollenLevel, UV_CLASSES, uvLevel, airIndex, hourAir, airWindow, grains, airHighlights, airAlerts, airUsable };
 })();
 
+// ---- warnings.js ----
+__m['warnings'] = (() => {
+// warnings.js: Ilmatieteen laitoksen viralliset säävaroitukset (CAP 1.2 -syöte, alerts.fmi.fi).
+// Selain ei voi hakea syötettä suoraan, koska palvelu ei salli sitä (CORS). Siksi GitHub Actions hakee syötteen itse (tools/mirror-warnings.mjs),
+// tiivistää sen ja tallentaa repon haaraan warnings-data, josta sovellus lukee sen (MIRROR_URL). Syöte on koko Suomen kattava:
+// vaikuttavat varoitukset valitaan laitteella pisteen ja monikulmion leikkauksella, joten sijaintia ei lähetetä mihinkään.
+// Lähde on lisä: jos peili ei vastaa tai on vanhentunut, sovellus ei näytä virhettä (sources.js).
+// Atom-syötteen CAP voi olla upotettuna, tekstinä <content>-elementin sisällä tai vain linkkinä; kaikki kolme tuetaan (peilityökalu käyttää näitä).
+// XML luetaan pienellä omalla jäsentimellä (DOMParser ei ole Nodessa, ja jäsentimen pitää olla testattavissa ilman selainta).
+
+const { defaultFetch, localNow } = __m['util'];
+const { timedRequest } = __m['sources'];
+
+const MIRROR_URL = 'https://raw.githubusercontent.com/juukal-ctrl/saaaly/warnings-data/warnings.json';
+const FMI_WARNINGS_PAGE = 'https://www.ilmatieteenlaitos.fi/varoitukset';
+const MAX_XML = 16_000_000; // oikea syöte sisältää kolmikielisiä monikulmioita ja voi olla useita megatavuja
+const MAX_DEPTH = 64;
+
+// ---------- XML ----------
+
+const ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+const decode = (s) =>
+  s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    }
+    return ENT[e] ?? m;
+  });
+const local = (name) => name.slice(name.indexOf(':') + 1); // nimiavaruuden etuliite pois: cap:alert -> alert
+const TOKEN = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/([^\s>]+)\s*>|<([^\s/>!?][^\s/>]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)|(<)/g;
+const ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+/** Pieni toleranssi XML-jäsennin: elementit, attribuutit, teksti, CDATA. Palauttaa { name, attrs, kids, text }-puun. Heittää, jos rakenne on rikki. */
+function parseXml(src) {
+  if (typeof src !== 'string' || src.length > MAX_XML) throw new Error('XML ei jäsenny');
+  const root = { name: '#root', attrs: {}, kids: [], text: '' };
+  const stack = [root];
+  TOKEN.lastIndex = 0;
+  let m;
+  while ((m = TOKEN.exec(src))) {
+    const top = stack[stack.length - 1];
+    if (m[1] !== undefined) top.text += m[1];
+    else if (m[2] !== undefined) {
+      if (stack.length < 2 || top.name !== local(m[2])) throw new Error('XML ei jäsenny');
+      stack.pop();
+    } else if (m[3] !== undefined) {
+      const attrs = {};
+      for (const a of m[4].matchAll(ATTR)) attrs[local(a[1])] = decode(a[2] ?? a[3] ?? '');
+      const node = { name: local(m[3]), attrs, kids: [], text: '' };
+      top.kids.push(node);
+      if (!m[5]) {
+        if (stack.length > MAX_DEPTH) throw new Error('XML ei jäsenny');
+        stack.push(node);
+      }
+    } else if (m[6] !== undefined) top.text += decode(m[6]);
+    else if (m[7] !== undefined) throw new Error('XML ei jäsenny');
+  }
+  if (stack.length !== 1 || !root.kids.length) throw new Error('XML ei jäsenny'); // tyhjä vastaus ei ole kelvollinen syöte
+  return root;
+}
+
+const kids = (n, name) => n.kids.filter((k) => k.name === name);
+const kid = (n, name) => n.kids.find((k) => k.name === name);
+const txt = (n, name) => (kid(n, name)?.text || '').trim();
+function findAll(n, name, out = []) {
+  for (const k of n.kids) {
+    if (k.name === name) out.push(k);
+    findAll(k, name, out);
+  }
+  return out;
+}
+
+// ---------- CAP ----------
+
+const parsePoly = (text) =>
+  text
+    .trim()
+    .split(/\s+/)
+    .map((pt) => pt.split(',').map(Number))
+    .filter((p) => p.length === 2 && p.every(Number.isFinite)); // [lat, lon]
+
+function alertNodes(root) {
+  const alerts = findAll(root, 'alert');
+  if (alerts.length) return alerts;
+  // CAP voi olla Atom-merkinnän sisällä tekstinä (&lt;alert …&gt;)
+  const out = [];
+  for (const c of [...findAll(root, 'content'), ...findAll(root, 'summary')]) {
+    const s = c.text.trim();
+    if (!s.startsWith('<')) continue;
+    try {
+      out.push(...findAll(parseXml(s), 'alert'));
+    } catch {
+      /* yksi huono merkintä ei kaada muita */
+    }
+  }
+  return out;
+}
+
+/** CAP-varoitukset (Atom-syötteestä tai yksittäisestä CAP-tiedostosta) litteiksi riveiksi yhdellä kielellä. Ei sisällä peruttuja, korvattuja eikä testiviestejä. */
+function parseCapAlerts(xml, lang = 'fi-FI') {
+  return capFromRoot(parseXml(xml), lang);
+}
+
+function capFromRoot(root, lang) {
+  const nodes = alertNodes(root);
+  const replaced = new Set(); // Cancel ja Update viittaavat aiempaan viestiin (references: "lähettäjä,tunniste,aika")
+  for (const a of nodes) {
+    const type = txt(a, 'msgType');
+    if (type === 'Cancel' || type === 'Update') for (const r of txt(a, 'references').split(/\s+/)) if (r.split(',')[1]) replaced.add(r.split(',')[1]);
+  }
+  const out = [];
+  const seen = new Set();
+  for (const a of nodes) {
+    const id = txt(a, 'identifier');
+    if (txt(a, 'msgType') === 'Cancel' || replaced.has(id) || (id && seen.has(id))) continue;
+    const status = txt(a, 'status');
+    if (status && status !== 'Actual') continue; // Test, Exercise, Draft
+    const infos = kids(a, 'info');
+    const info = infos.find((i) => txt(i, 'language') === lang) || infos[0];
+    if (!info) continue;
+    if (id) seen.add(id);
+    const params = Object.fromEntries(kids(info, 'parameter').map((p) => [txt(p, 'valueName'), txt(p, 'value')]));
+    out.push({
+      id,
+      event: txt(info, 'event'),
+      severity: txt(info, 'severity'),
+      color: params.color || '',
+      headline: txt(info, 'headline'),
+      description: txt(info, 'description'),
+      instruction: txt(info, 'instruction'),
+      onset: Date.parse(txt(info, 'onset') || txt(info, 'effective') || txt(a, 'sent')),
+      expires: Date.parse(txt(info, 'expires')),
+      areas: kids(info, 'area').map((ar) => ({ desc: txt(ar, 'areaDesc'), polys: kids(ar, 'polygon').map((p) => parsePoly(p.text)).filter((r) => r.length >= 3) })),
+    });
+  }
+  return out;
+}
+
+/** Atom-syöte: { alerts, links }. links on CAP-tiedostojen osoitteet silloin, kun merkinnät vain viittaavat niihin. */
+function parseCapFeed(xml, lang = 'fi-FI') {
+  const root = parseXml(xml);
+  const alerts = capFromRoot(root, lang);
+  const links = [];
+  for (const entry of findAll(root, 'entry')) {
+    for (const l of kids(entry, 'link')) {
+      const href = l.attrs.href || '';
+      if (/^https:\/\//.test(href) && (/cap/i.test(l.attrs.type || '') || /\.xml$/i.test(href)) && !links.includes(href)) links.push(href);
+    }
+  }
+  return { alerts, links };
+}
+
+/** Syöte koskee vain Suomea (ja sen merialueita): muualla ei haeta eikä näytetä mitään. */
+const inFinland = (lat, lon) => lat >= 59.4 && lat <= 70.2 && lon >= 19 && lon <= 32;
+
+/** Säteenheitto-testi [lat, lon] -pisteistä koostuvalle renkaalle. */
+function inPoly(lat, lon, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [yi, xi] = ring[i];
+    const [yj, xj] = ring[j];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Voimassa olevat varoitukset, joiden alueeseen piste kuuluu. */
+const warningsAt = (list, lat, lon, now = Date.now()) => list.filter((w) => w.expires > now && w.areas.some((a) => a.polys.some((r) => inPoly(lat, lon, r))));
+
+// ---------- Näkymälle ----------
+
+const WD = ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'];
+const TZ = 'Europe/Helsinki';
+const stamp = (ms) => {
+  const l = localNow(ms, TZ);
+  const [y, m, d] = l.date.split('-').map(Number);
+  return { date: l.date, hour: l.hour, label: `${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}.${m}.` };
+};
+
+/** "voimassa nyt, päättyy tänään klo 18" / "huomenna klo 06–12" / "ti 17.11. klo 22 – ke 18.11. klo 08" */
+function whenText(onset, expires, nowMs) {
+  const today = stamp(nowMs).date;
+  const tomorrow = stamp(nowMs + 86400000).date;
+  const day = (s) => (s.date === today ? 'tänään' : s.date === tomorrow ? 'huomenna' : s.label);
+  const b = stamp(expires);
+  if (!(onset > nowMs)) return `voimassa nyt, päättyy ${day(b)} klo ${b.hour}`;
+  const a = stamp(onset);
+  if (a.date === b.date) return `${day(a)} klo ${a.hour}–${b.hour}`;
+  return `${day(a)} klo ${a.hour} – ${day(b)} klo ${b.hour}`;
+}
+
+const RANK = { Extreme: 3, Severe: 2, Moderate: 1 };
+const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** Varoitukset alertsHtml-rivien muotoon ({severity, title, when, text}): vain voimassa olevat ja seuraavan 48 tunnin sisällä alkavat, vakavin ensin. */
+function officialRows(list, lat, lon, nowMs, max = 3) {
+  return warningsAt(list, lat, lon, nowMs)
+    .filter((w) => RANK[w.severity] && !(w.onset > nowMs + 48 * 3600000)) // Minor ja tuntematon eivät ole varoituksia
+    .sort((a, b) => RANK[b.severity] - RANK[a.severity] || a.onset - b.onset)
+    .slice(0, max)
+    .map((w) => {
+      const area = w.areas.find((a) => a.polys.some((r) => inPoly(lat, lon, r)))?.desc || '';
+      return {
+        id: w.id,
+        severity: w.severity,
+        title: w.event || w.headline || 'Säävaroitus',
+        when: [area, whenText(w.onset, w.expires, nowMs)].filter(Boolean).join(' · '),
+        time: whenText(w.onset, w.expires, nowMs),
+        area,
+        text: clip([w.description, w.instruction].filter(Boolean).join(' '), 600),
+      };
+    });
+}
+
+// ---------- Peili ----------
+
+const MIRROR_VERSION = 1;
+const MIRROR_MAX_AGE = 6 * 3600000; // tätä vanhempaa peiliä ei käytetä: varoitus on voinut tulla sen jälkeen
+// Rajat on mitoitettu oikeasta aineistosta (17.11.2026: 7 varoitusta, enintään 35 aluetta ja 2177 pistettä per rengas, yhteensä 590 kt) reilusti yläkanttiin.
+// Liikennesää-varoituksissa on kuntakohtaisia alueita kymmeniä, ja laajassa ilmiössä varoituksia on moninkertaisesti.
+const MAX_JSON = 6_000_000;
+const MAX_ALERTS = 200;
+const MAX_AREAS = 500;
+const MAX_POLYS = 50;
+const MAX_RING = 20000;
+const SEVERITIES = new Set(['Extreme', 'Severe', 'Moderate', 'Minor', 'Unknown']);
+const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+const r3 = (n) => Math.round(n * 1000) / 1000; // 0,001 asteen tarkkuus (noin 100 m) riittää varoitusalueille ja pienentää tiedostoa
+
+/** Tiivis, selaimelle sopiva muoto: sama kuin parseCapFeedin rivit, mutta pyöristetyin koordinaatein ja lyhennetyin tekstein. */
+function buildMirror(alerts, nowMs = Date.now()) {
+  const slim = (a) => ({
+    id: str(a.id, 120),
+    event: str(a.event, 120),
+    severity: a.severity,
+    color: str(a.color, 20),
+    headline: str(a.headline, 200),
+    description: str(a.description, 800),
+    instruction: str(a.instruction, 800),
+    onset: Number.isFinite(a.onset) ? a.onset : null,
+    expires: a.expires,
+    areas: a.areas.map((ar) => ({ desc: str(ar.desc, 120), polys: ar.polys.map((ring) => ring.map(([la, lo]) => [r3(la), r3(lo)])) })),
+  });
+  return {
+    v: MIRROR_VERSION,
+    source: 'alerts.fmi.fi',
+    fetchedAt: new Date(nowMs).toISOString(),
+    alerts: alerts
+      .filter((a) => Number.isFinite(a.expires) && a.expires > nowMs - 3600000 && a.areas.length)
+      .sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0) || (a.onset || 0) - (b.onset || 0))
+      .slice(0, MAX_ALERTS) // vakavimmat säilyvät, jos varoituksia on poikkeuksellisen paljon
+      .map(slim),
+  };
+}
+
+function cleanRing(r) {
+  if (!Array.isArray(r) || r.length < 3 || r.length > MAX_RING) return null;
+  for (const p of r) {
+    // Suomi ja sen merialueet; muu kertoo rikkinäisestä tai väärästä aineistosta
+    if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' || !(p[0] >= 50 && p[0] <= 75 && p[1] >= 10 && p[1] <= 40)) return null;
+  }
+  return r.map(([la, lo]) => [la, lo]);
+}
+
+const fmtStamp = (ms) => {
+  const t = stamp(ms);
+  return `${t.label} klo ${t.hour}`;
+};
+
+/**
+ * Tarkistaa peilin ja palauttaa { ok:true, alerts, fetchedAt, note } tai { ok:false, reason }, kun peili on liian vanha.
+ * Heittää, jos muoto ei täsmää. Aineisto ei ole luotettua: jokainen kenttä tarkistetaan ja rajataan, jotta rikkinäinen tiedosto ei kaada näkymää.
+ */
+function parseMirror(data, nowMs = Date.now()) {
+  if (!data || typeof data !== 'object' || data.v !== MIRROR_VERSION || !Array.isArray(data.alerts)) throw new Error('Varoitukset: peilin muoto ei täsmää');
+  const at = Date.parse(data.fetchedAt);
+  if (!Number.isFinite(at)) throw new Error('Varoitukset: peilin aikaleima puuttuu');
+  if (nowMs - at > MIRROR_MAX_AGE) return { ok: false, reason: `peili on vanhentunut (päivitetty ${fmtStamp(at)})`, fetchedAt: at };
+  const alerts = [];
+  for (const a of data.alerts.slice(0, MAX_ALERTS)) {
+    if (!a || typeof a !== 'object' || typeof a.expires !== 'number' || !Number.isFinite(a.expires)) continue;
+    const areas = (Array.isArray(a.areas) ? a.areas : [])
+      .slice(0, MAX_AREAS)
+      .map((ar) => ({ desc: str(ar?.desc, 120), polys: (Array.isArray(ar?.polys) ? ar.polys : []).slice(0, MAX_POLYS).map(cleanRing).filter(Boolean) }))
+      .filter((ar) => ar.polys.length);
+    if (!areas.length) continue;
+    alerts.push({
+      id: str(a.id, 120),
+      event: str(a.event, 120),
+      severity: SEVERITIES.has(a.severity) ? a.severity : '',
+      color: str(a.color, 20),
+      headline: str(a.headline, 200),
+      description: str(a.description, 800),
+      instruction: str(a.instruction, 800),
+      onset: typeof a.onset === 'number' && Number.isFinite(a.onset) ? a.onset : 0,
+      expires: a.expires,
+      areas,
+    });
+  }
+  return { ok: true, alerts, fetchedAt: at, note: `${alerts.length} voimassa tai tulossa koko maassa, peili päivitetty ${fmtStamp(at)}` };
+}
+
+// ---------- Haku ----------
+
+/**
+ * Hakee peilin ja palauttaa { ok:true, alerts, fetchedAt, note } (tai { ok:false, reason }, kun peili on vanhentunut).
+ * Heittää verkko-, HTTP- ja rakennevirheistä (kutsuja suojaa ne sources.js:llä). Ei lisää omia otsikoita, joten CORS-esitarkistusta ei tarvita.
+ */
+async function fetchWarnings({ fetchFn = defaultFetch, timeoutMs = 8000, signal = null, now = Date.now() } = {}) {
+  const opts = { timeoutMs, signal, label: 'Varoitukset' };
+  const text = (res) => {
+    if (!res.ok) throw Object.assign(new Error(res.status === 404 ? 'Varoitukset: peiliä ei löytynyt (GitHub Actions -ajo ei ole vielä luonut sitä)' : `Varoitukset: HTTP ${res.status}`), { status: res.status });
+    return res.text();
+  };
+  const body = await timedRequest(fetchFn, MIRROR_URL, {}, opts, text);
+  if (body.length > MAX_JSON) throw new Error('Varoitukset: peili on liian suuri');
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new Error('Varoitukset: peili ei ole luettavaa JSONia');
+  }
+  return parseMirror(data, now);
+}
+return { MIRROR_URL, FMI_WARNINGS_PAGE, parseXml, parseCapAlerts, parseCapFeed, inFinland, inPoly, warningsAt, whenText, officialRows, buildMirror, parseMirror, fetchWarnings };
+})();
+
+// ---- validation.js ----
+__m['validation'] = (() => {
+// validation.js: ennusteiden historiallinen validointi. Ennusteet tallennetaan ennen kuin tulos tiedetään (tools/validate-collect.mjs,
+// GitHub Actions kuuden tunnin välein), ja niitä verrataan myöhemmin Ilmatieteen laitoksen havaintoihin samalla asemalla ja samalla
+// UTC-tunnilla. Tulos tiivistetään tiedostoon summary.json (haara validation-data), jonka sovellus lukee Varmuus-sivulle ja chatille.
+//
+// Tässä ovat puhtaat funktiot: ennusteen tilannekuva, havaintojen jäsennys, parien muodostus, tunnusluvut ja tiivistelmän tarkistus.
+// Keräin käyttää samoja funktioita kuin sovellus, joten yhdistelmäennuste on täsmälleen se, minkä sovellus olisi näyttänyt.
+//
+// Ajat ovat UTC-tunteja (epoch-tunti = Unix-millisekunnit / 3 600 000), joten kesä- ja talviaika eivät sekoita vertailua.
+// Suureiden merkitys (sama kuin sovelluksessa):
+//   lämpötila ja tuuli: hetkellinen arvo tunnilla h (FMI: t2m ja ws_10min aikaleimalla h)
+//   sade ja sateen todennäköisyys: väli [h, h+1) (Open-Meteon arvo on siirretty jo weather.js:ssä; FMI:n r_1h aikaleimalla h+1 koskee samaa väliä)
+
+const { localNow, zonedToUtcMs, fmtNum, defaultFetch } = __m['util'];
+const { timedRequest } = __m['sources'];
+const { parseXml } = __m['warnings'];
+const { MODELS } = __m['models'];
+
+const VALIDATION_URL = 'https://raw.githubusercontent.com/juukal-ctrl/saaaly/validation-data/summary.json';
+const SUMMARY_VERSION = 1;
+const HOUR_MS = 3600000;
+const HORIZON_H = 72; // tallennetaan ennusteen tunnit 0…72 h julkaisuhetkestä
+const WET_MM = 0.1; // sadetunti: vähintään 0,1 mm tunnissa (ennuste ja havainto)
+const KEEP_DAYS = 45; // raakadata poistetaan tämän jälkeen
+const WINDOW_DAYS = 30; // liukuva ikkuna, jonka tulokset sovellus näyttää
+const MIN_DAYS = 14; // tätä lyhyemmän ajan tuloksia ei näytetä
+/** Ennusteen ikäluokat tunteina [alku, loppu); viimeinen sisältää 72 h. */
+const LEADS = [
+  ['0-6', 0, 6],
+  ['6-24', 6, 24],
+  ['24-48', 24, 48],
+  ['48-72', 48, HORIZON_H + 1],
+];
+
+/**
+ * Vertailuasemat: Ilmatieteen laitoksen synoptiset asemat eri puolilla Suomea. Ennuste haetaan aseman koordinaateille,
+ * ja havainto haetaan aseman tunnisteella (fmisid). Keräin vertaa havaintovastauksen sijaintia näihin ja varoittaa, jos ne eroavat.
+ */
+const STATIONS = [
+  { fmisid: 100971, name: 'Helsinki Kaisaniemi', lat: 60.1752, lon: 24.9446 },
+  { fmisid: 100949, name: 'Turku Artukainen', lat: 60.4544, lon: 22.1789 },
+  { fmisid: 101124, name: 'Tampere Härmälä', lat: 61.4656, lon: 23.7457 },
+  { fmisid: 101339, name: 'Jyväskylä lentoasema', lat: 62.3976, lon: 25.6709 },
+  { fmisid: 101586, name: 'Kuopio Savilahti', lat: 62.8922, lon: 27.634 },
+  { fmisid: 101462, name: 'Vaasa lentoasema', lat: 63.0444, lon: 21.7627 },
+  { fmisid: 101608, name: 'Joensuu Linnunlahti', lat: 62.6018, lon: 29.7247 },
+  { fmisid: 101786, name: 'Oulu lentoasema', lat: 64.9302, lon: 25.3546 },
+  { fmisid: 101920, name: 'Rovaniemi lentoasema', lat: 66.5635, lon: 25.8365 },
+  { fmisid: 102035, name: 'Utsjoki Kevo', lat: 69.7568, lon: 27.0123 },
+];
+
+const epochHour = (ms) => Math.floor(ms / HOUR_MS);
+const hourIso = (h) => new Date(h * HOUR_MS).toISOString().slice(0, 13) + ':00Z';
+const utcDay = (h) => new Date(h * HOUR_MS).toISOString().slice(0, 10);
+const r1 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);
+const fin = (x) => typeof x === 'number' && Number.isFinite(x);
+
+// ---------- Ennusteen tilannekuva ----------
+
+/**
+ * Paikalliset tuntiajat ("2026-10-25T03:00") takaisin UTC-epoch-tunneiksi. Sama sääntö kuin weather.js:n localTimeline:
+ * syksyn toistuvasta tunnista säilyy ensimmäinen esiintymä (kesäaika), joten se on se UTC-tunti, jonka arvot jäivät dataan.
+ */
+function hourKeys(times, tz) {
+  if (!times?.length) return [];
+  const first = zonedToUtcMs(times[0], tz);
+  const last = zonedToUtcMs(times[times.length - 1], tz);
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return times.map(() => null);
+  const map = new Map();
+  for (let h = epochHour(first) - 3; h <= epochHour(last) + 3; h++) {
+    const iso = localNow(h * HOUR_MS, tz).iso.slice(0, 13) + ':00';
+    if (!map.has(iso)) map.set(iso, h);
+  }
+  return times.map((t) => map.get(t) ?? null);
+}
+
+/** Taulukko arvoista tunneille h0…h0+horizon; puuttuva = null. keys[i] on arvon values[i] UTC-tunti. */
+function series(keys, values, h0, horizon, round = r1) {
+  const out = new Array(horizon + 1).fill(null);
+  if (!values) return out;
+  keys.forEach((h, i) => {
+    if (h == null) return;
+    const L = h - h0;
+    if (L < 0 || L > horizon) return;
+    const v = values[i];
+    if (fin(v)) out[L] = round(v);
+  });
+  return out;
+}
+
+const allNull = (a) => a.every((v) => v == null);
+
+/**
+ * Yhden aseman ennuste talteen: jokainen onnistunut malli omana sarjanaan ja sovelluksen yhdistelmä (blend).
+ * results: fetchAll-tulos, fc: blendForecast-tulos (tai null, jos yhdistelmää ei saatu), issueHour: julkaisuhetken UTC-tunti.
+ * Palauttaa { ids, s: { [sarja]: { t, p, w, pop? } } }, jossa taulukon indeksi i on UTC-tunti issueHour + i.
+ * pop (sateen todennäköisyys, %) tallennetaan vain, jos sarjassa on yksikin arvo.
+ */
+function snapshotStation(results, fc, issueHour, horizon = HORIZON_H) {
+  const s = {};
+  const ids = {};
+  const put = (key, keys, t, p, w, pop) => {
+    const row = { t: series(keys, t, issueHour, horizon), p: series(keys, p, issueHour, horizon), w: series(keys, w, issueHour, horizon) };
+    if (allNull(row.t) && allNull(row.p) && allNull(row.w)) return;
+    const pp = series(keys, pop, issueHour, horizon, Math.round);
+    if (!allNull(pp)) row.pop = pp;
+    s[key] = row;
+  };
+  for (const r of results || []) {
+    if (!r?.ok || !r.data) continue;
+    const v = r.data.vars;
+    put(r.model.key, hourKeys(r.data.time, r.data.tz || 'UTC'), v.temperature_2m, v.precipitation, v.wind_speed_10m, v.precipitation_probability);
+    if (s[r.model.key]) ids[r.model.key] = r.id;
+  }
+  if (fc?.hours?.length) {
+    const hs = fc.hours;
+    put(
+      'blend',
+      hourKeys(hs.map((h) => h.t), fc.tz),
+      hs.map((h) => h.temp),
+      hs.map((h) => h.precip),
+      hs.map((h) => h.wind),
+      hs.map((h) => (fin(h.pop) ? h.pop * 100 : null)),
+    );
+  }
+  return { ids, s };
+}
+
+// ---------- Havainnot (Ilmatieteen laitoksen WFS) ----------
+
+const OBS_WFS = 'https://opendata.fmi.fi/wfs';
+const OBS_PARAMS = ['t2m', 'r_1h', 'ws_10min']; // tallennusjärjestys: [lämpötila, sade edeltävä tunti, tuuli]
+
+const isoMin = (ms) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
+
+/** Usean aseman tuntihavainnot (timevaluepair). fmisid voi toistua; timestep=60 antaa arvot tasatunneilta. */
+function obsSeriesUrl(fmisids, startMs, endMs) {
+  const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
+  for (const id of fmisids) q.append('fmisid', String(id));
+  q.set('parameters', OBS_PARAMS.join(','));
+  q.set('timestep', '60');
+  q.set('starttime', isoMin(startMs));
+  q.set('endtime', isoMin(endMs));
+  return `${OBS_WFS}?${q.toString()}`;
+}
+
+function findAll(n, name, out = []) {
+  for (const k of n.kids) {
+    if (k.name === name) out.push(k);
+    findAll(k, name, out);
+  }
+  return out;
+}
+
+const OBS_RANGE = {
+  t2m: (v) => (v > -60 && v < 50 ? v : null),
+  ws_10min: (v) => (v >= 0 && v < 75 ? v : null),
+  // Sademäärä: Ilmatieteen laitos voi merkitä poutatunnin arvolla −1 (ei sadetta); muut negatiiviset ovat virheitä.
+  r_1h: (v) => (v >= 0 && v < 200 ? v : v >= -1 && v < 0 ? 0 : null),
+};
+
+/** Parametrin nimi jäsenestä: observedProperty-linkin param= tai aikasarjan tunnisteen pääte (obs-obs-1-1-t2m). */
+function paramOf(member) {
+  const prop = findAll(member, 'observedProperty')[0];
+  const href = prop ? prop.attrs.href || '' : '';
+  const m = /[?&]param=([^&]+)/.exec(href);
+  if (m) return decodeURIComponent(m[1]).toLowerCase();
+  const ts = findAll(member, 'MeasurementTimeseries')[0];
+  const id = ts?.attrs.id || '';
+  const p = OBS_PARAMS.find((x) => id.toLowerCase().endsWith('-' + x));
+  return p || '';
+}
+
+/**
+ * Jäsentää WFS-vastauksen (timevaluepair, yksi tai useampi asema). Palauttaa
+ * { [fmisid]: { name, lat, lon, h: { [epoch-tunti]: [t2m, r_1h, ws_10min] } } }. NaN ja mahdottomat arvot ovat null.
+ * Vain tasatuntien arvot otetaan. Aineisto ei ole luotettua: arvot tarkistetaan.
+ */
+function parseObsSeries(xml) {
+  const root = parseXml(xml);
+  if (findAll(root, 'ExceptionReport').length) throw new Error('Havainnot: palvelu palautti virheen');
+  const out = {};
+  for (const member of findAll(root, 'member').filter((m) => findAll(m, 'MeasurementTimeseries').length)) {
+    const idNode = findAll(member, 'identifier').find((n) => /stationcode\/fmisid/.test(n.attrs.codeSpace || ''));
+    const fmisid = idNode ? Number(idNode.text.trim()) : NaN;
+    const param = paramOf(member);
+    const col = OBS_PARAMS.indexOf(param);
+    if (!Number.isInteger(fmisid) || col < 0) continue;
+    const st = (out[fmisid] ||= { name: '', lat: null, lon: null, h: {} });
+    if (!st.name) {
+      const nm = findAll(member, 'name').find((n) => /locationcode\/name/.test(n.attrs.codeSpace || ''));
+      if (nm) st.name = nm.text.trim().slice(0, 60);
+    }
+    if (st.lat == null) {
+      const pos = findAll(member, 'pos')[0];
+      const p = pos ? pos.text.trim().split(/\s+/).map(Number) : [];
+      if (p.length >= 2 && p.every(Number.isFinite)) [st.lat, st.lon] = [p[0], p[1]];
+    }
+    for (const tvp of findAll(member, 'MeasurementTVP')) {
+      const t = Date.parse((tvp.kids.find((k) => k.name === 'time')?.text || '').trim());
+      if (!Number.isFinite(t) || t % HOUR_MS !== 0) continue;
+      const raw = Number((tvp.kids.find((k) => k.name === 'value')?.text || '').trim());
+      const v = Number.isFinite(raw) ? OBS_RANGE[param](raw) : null;
+      const h = String(t / HOUR_MS);
+      const row = (st.h[h] ||= [null, null, null]);
+      row[col] = v == null ? null : Math.round(v * 10) / 10;
+    }
+  }
+  return out;
+}
+
+/**
+ * Yhdistää uudet havainnot vanhoihin (tiedosto per UTC-päivä). Uusi arvo korvaa vanhan (Ilmatieteen laitos voi korjata havaintoja),
+ * mutta puuttuva uusi arvo ei pyyhi vanhaa. Palauttaa { [päivä]: { [fmisid]: { name, h } } } vain niille päiville, joille tuli jotain.
+ */
+function mergeObs(byDay, fresh) {
+  const touched = new Set();
+  for (const [id, st] of Object.entries(fresh)) {
+    for (const [h, row] of Object.entries(st.h)) {
+      if (row.every((v) => v == null)) continue;
+      const day = utcDay(Number(h));
+      const file = (byDay[day] ||= { v: 1, day, stations: {} });
+      const s = (file.stations[id] ||= { name: st.name || '', h: {} });
+      if (st.name) s.name = st.name;
+      const old = s.h[h] || [null, null, null];
+      s.h[h] = old.map((v, i) => (row[i] != null ? row[i] : v));
+      touched.add(day);
+    }
+  }
+  return touched;
+}
+
+// ---------- Vertailu ja tunnusluvut ----------
+
+/** Havaintojen haku: get(fmisid, tunti) -> [t2m, r_1h, ws] tai undefined. obsFiles: päivätiedostot. */
+function obsIndex(obsFiles) {
+  const m = new Map();
+  for (const f of obsFiles || []) {
+    for (const [id, st] of Object.entries(f?.stations || {})) {
+      let s = m.get(id);
+      if (!s) m.set(id, (s = new Map()));
+      for (const [h, row] of Object.entries(st?.h || {})) if (Array.isArray(row)) s.set(Number(h), row);
+    }
+  }
+  return (id, h) => m.get(String(id))?.get(h);
+}
+
+const leadBucket = (L) => LEADS.find(([, a, b]) => L >= a && L < b)?.[0] ?? null;
+
+const newAcc = () => ({
+  temp: { n: 0, abs: 0, sum: 0, sq: 0, bAbs: 0, bN: 0 },
+  wind: { n: 0, abs: 0, sum: 0, sq: 0, bAbs: 0, bN: 0 },
+  precip: { a: 0, b: 0, c: 0, d: 0, nb: 0, brier: 0 },
+});
+
+function addErr(acc, f, o, blend) {
+  const e = f - o;
+  acc.n++;
+  acc.abs += Math.abs(e);
+  acc.sum += e;
+  acc.sq += e * e;
+  if (blend != null) {
+    acc.bAbs += Math.abs(blend - o);
+    acc.bN++;
+  }
+}
+
+/**
+ * Laskee vertailuparit. runs: [{ issued (epoch-tunti), stations: { [fmisid]: { s } } }], obs: obsIndex-funktion palauttama haku.
+ * Pari syntyy vain, kun sekä ennuste että havainto ovat olemassa; puuttuvat havainnot ohitetaan ja lasketaan (missing).
+ * Palauttaa { acc: { [ikäluokka]: { [sarja]: kertymä } }, missing: { temp, wind, precip }, days: Set(UTC-päivä), first, last }.
+ * nowHour: tätä myöhempiä tunteja ei vielä voi verrata (ei lasketa puuttuviksi). fromHour: vain tätä myöhemmin julkaistut ajot.
+ */
+function accumulate(runs, obs, { nowHour = Infinity, fromHour = -Infinity } = {}) {
+  const acc = {};
+  const missing = { temp: 0, wind: 0, precip: 0 };
+  const days = new Set();
+  let first = null;
+  let last = null;
+  for (const run of runs) {
+    const h0 = run.issued;
+    if (!Number.isInteger(h0) || h0 < fromHour) continue;
+    let used = false;
+    for (const [id, st] of Object.entries(run.stations || {})) {
+      const blend = st?.s?.blend;
+      for (const [key, sr] of Object.entries(st?.s || {})) {
+        if (!sr || !Array.isArray(sr.t)) continue; // jokaisessa sarjassa on lämpötila (voi olla tyhjä)
+        const isBlend = key === 'blend';
+        const len = Math.min(HORIZON_H + 1, Math.max(sr.t.length, sr.p?.length || 0, sr.w?.length || 0));
+        for (let L = 0; L < len; L++) {
+          const h = h0 + L;
+          const lb = leadBucket(L);
+          if (!lb) continue;
+          const a = ((acc[lb] ||= {})[key] ||= newAcc());
+          const o = h <= nowHour ? obs(id, h) : undefined;
+          const ft = sr.t[L];
+          if (fin(ft) && h <= nowHour) {
+            if (o && fin(o[0])) {
+              addErr(a.temp, ft, o[0], isBlend ? null : (blend?.t?.[L] ?? null));
+              used = true;
+            } else missing.temp++;
+          }
+          const fw = sr.w?.[L];
+          if (fin(fw) && h <= nowHour) {
+            if (o && fin(o[2])) addErr(a.wind, fw, o[2], isBlend ? null : (blend?.w?.[L] ?? null));
+            else missing.wind++;
+          }
+          // Sade väliltä [h, h+1): havainto r_1h aikaleimalla h+1
+          const fp = sr.p?.[L];
+          if (fin(fp) && h + 1 <= nowHour) {
+            const op = obs(id, h + 1)?.[1];
+            if (fin(op)) {
+              const fy = fp >= WET_MM;
+              const oy = op >= WET_MM;
+              const p = a.precip;
+              if (fy && oy) p.a++;
+              else if (fy) p.b++;
+              else if (oy) p.c++;
+              else p.d++;
+              const pop = sr.pop?.[L];
+              if (fin(pop)) {
+                const q = Math.min(1, Math.max(0, pop / 100));
+                p.nb++;
+                p.brier += (q - (oy ? 1 : 0)) ** 2;
+              }
+            } else missing.precip++;
+          }
+        }
+      }
+    }
+    if (used) {
+      days.add(utcDay(h0));
+      if (first == null || h0 < first) first = h0;
+      if (last == null || h0 > last) last = h0;
+    }
+  }
+  return { acc, missing, days, first, last };
+}
+
+const rd = (x, k = 2) => (Number.isFinite(x) ? Math.round(x * 10 ** k) / 10 ** k : null);
+
+/** Kertymä -> tunnusluvut. temp/wind: mae, bias (ennuste − havainto), rmse, n; mallisarjalle myös yhdistelmän mae samoilla pareilla. */
+function finalize(a, isBlend = false) {
+  const err = (e) => ({ mae: e.n ? rd(e.abs / e.n) : null, bias: e.n ? rd(e.sum / e.n) : null, rmse: e.n ? rd(Math.sqrt(e.sq / e.n)) : null, n: e.n, ...(isBlend ? {} : { blendMae: e.bN ? rd(e.bAbs / e.bN) : null }) });
+  const p = a.precip;
+  const n = p.a + p.b + p.c + p.d;
+  return {
+    temp: err(a.temp),
+    wind: err(a.wind),
+    precip: {
+      pod: p.a + p.c ? rd(p.a / (p.a + p.c), 3) : null, // osuma-aste: sadetunneista ennustettiin
+      far: p.a + p.b ? rd(p.b / (p.a + p.b), 3) : null, // väärien hälytysten osuus ennustetuista sadetunneista
+      precision: p.a + p.b ? rd(p.a / (p.a + p.b), 3) : null, // ennustetuista sadetunneista satoi
+      brier: p.nb ? rd(p.brier / p.nb, 3) : null,
+      n,
+      hits: p.a,
+      misses: p.c,
+      falseAlarms: p.b,
+      correctNegatives: p.d,
+      nBrier: p.nb,
+    },
+  };
+}
+
+function bucketsOf(acc) {
+  const out = {};
+  for (const [lb] of LEADS) {
+    out[lb] = {};
+    for (const [key, a] of Object.entries(acc[lb] || {})) out[lb][key] = finalize(a, key === 'blend');
+  }
+  return out;
+}
+
+/**
+ * Tiivistelmä sovellukselle. runs: kaikki tallessa olevat ajot, obsFiles: havaintojen päivätiedostot.
+ * prev: edellinen summary.json (mittauksen alkuhetki säilyy, vaikka vanhin raakadata poistuu). stations: asemien tiedot.
+ */
+function buildSummary({ runs, obsFiles, nowMs, prev = null, stations = STATIONS }) {
+  const nowHour = epochHour(nowMs);
+  const obs = obsIndex(obsFiles);
+  const all = accumulate(runs, obs, { nowHour });
+  const recent = accumulate(runs, obs, { nowHour, fromHour: nowHour - WINDOW_DAYS * 24 });
+  const firstRun = runs.reduce((m, r) => (Number.isInteger(r.issued) && (m == null || r.issued < m) ? r.issued : m), null);
+  const prevSince = Date.parse(prev?.since || '');
+  const sinceMs = [Number.isFinite(prevSince) ? prevSince : null, firstRun != null ? firstRun * HOUR_MS : null].filter((x) => x != null);
+  const series = [...new Set(runs.flatMap((r) => Object.values(r.stations || {}).flatMap((s) => Object.keys(s?.s || {}))))].sort((a, b) => (a === 'blend' ? 1 : b === 'blend' ? -1 : a.localeCompare(b)));
+  return {
+    v: SUMMARY_VERSION,
+    generatedAt: new Date(nowMs).toISOString(),
+    since: sinceMs.length ? new Date(Math.min(...sinceMs)).toISOString() : null,
+    days: all.days.size,
+    runs: runs.length,
+    wetMm: WET_MM,
+    leads: LEADS.map(([k]) => k),
+    series,
+    stations: stations.map((s) => ({ fmisid: s.fmisid, name: s.name, lat: s.lat, lon: s.lon })),
+    missing: all.missing,
+    buckets: bucketsOf(all.acc),
+    last30: {
+      from: recent.first != null ? hourIso(recent.first) : null,
+      days: recent.days.size,
+      missing: recent.missing,
+      buckets: bucketsOf(recent.acc),
+    },
+  };
+}
+
+// ---------- Sovellus: tiivistelmän luku ja tulkinta ----------
+
+const MAX_JSON = 400_000;
+const LEAD_KEYS = new Set(LEADS.map(([k]) => k));
+const KEY_RX = /^[a-z][a-z0-9_]{0,23}$/;
+const num = (x) => (fin(x) ? x : null);
+const cnt = (x) => (Number.isInteger(x) && x >= 0 ? x : 0);
+
+function cleanErr(e) {
+  return { mae: num(e?.mae), bias: num(e?.bias), rmse: num(e?.rmse), n: cnt(e?.n), blendMae: num(e?.blendMae) };
+}
+
+function cleanBuckets(b) {
+  const out = {};
+  for (const [lb, row] of Object.entries(b && typeof b === 'object' ? b : {})) {
+    if (!LEAD_KEYS.has(lb) || !row || typeof row !== 'object') continue;
+    out[lb] = {};
+    for (const [key, m] of Object.entries(row)) {
+      if (!KEY_RX.test(key) || !m || typeof m !== 'object') continue;
+      const p = m.precip || {};
+      out[lb][key] = {
+        temp: cleanErr(m.temp),
+        wind: cleanErr(m.wind),
+        precip: { pod: num(p.pod), far: num(p.far), precision: num(p.precision), brier: num(p.brier), n: cnt(p.n), hits: cnt(p.hits), misses: cnt(p.misses), falseAlarms: cnt(p.falseAlarms), correctNegatives: cnt(p.correctNegatives), nBrier: cnt(p.nBrier) },
+      };
+    }
+  }
+  return out;
+}
+
+/** Tarkistaa tiivistelmän (aineisto ei ole luotettua). Heittää, jos muoto ei täsmää. */
+function parseSummary(data) {
+  if (!data || typeof data !== 'object' || data.v !== SUMMARY_VERSION || !data.buckets || typeof data.buckets !== 'object') throw new Error('Osuvuus: tiivistelmän muoto ei täsmää');
+  const gen = Date.parse(data.generatedAt);
+  if (!Number.isFinite(gen)) throw new Error('Osuvuus: aikaleima puuttuu');
+  const since = Date.parse(data.since || '');
+  const l30 = data.last30 && typeof data.last30 === 'object' ? data.last30 : {};
+  return {
+    generatedAt: gen,
+    since: Number.isFinite(since) ? since : null,
+    days: cnt(data.days),
+    stations: Array.isArray(data.stations) ? Math.min(data.stations.length, 50) : 0,
+    buckets: cleanBuckets(data.buckets),
+    last30: { days: cnt(l30.days), buckets: cleanBuckets(l30.buckets) },
+    note: `${cnt(data.days)} päivää vertailudataa`,
+  };
+}
+
+/** Hakee tiivistelmän. Heittää verkko-, HTTP- ja muotovirheistä (kutsuja suojaa ne sources.js:llä). */
+async function fetchAccuracy({ fetchFn = defaultFetch, timeoutMs = 8000, signal = null } = {}) {
+  const body = await timedRequest(fetchFn, VALIDATION_URL, {}, { timeoutMs, signal, label: 'Osuvuus' }, (res) => {
+    if (!res.ok) throw new Error(res.status === 404 ? 'Osuvuus: tiivistelmää ei vielä ole (mittausajo ei ole luonut sitä)' : `Osuvuus: HTTP ${res.status}`);
+    return res.text();
+  });
+  if (body.length > MAX_JSON) throw new Error('Osuvuus: tiivistelmä on liian suuri');
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new Error('Osuvuus: tiivistelmä ei ole luettavaa JSONia');
+  }
+  return parseSummary(data);
+}
+
+/** Yhdistää ikäluokat yhdeksi (esim. 0–6 ja 6–24 -> 0–24 h) lukumäärillä painottaen. Tulos on tarkka, koska jokainen luku on keskiarvo n parista. */
+function mergeLeads(buckets, leads, key) {
+  const rows = leads.map((lb) => buckets?.[lb]?.[key]).filter(Boolean);
+  const err = (k) => {
+    const xs = rows.map((r) => r[k]).filter((e) => e && e.n > 0 && e.mae != null);
+    const n = xs.reduce((s, e) => s + e.n, 0);
+    if (!n) return { mae: null, bias: null, rmse: null, n: 0, blendMae: null };
+    const w = (f) => xs.reduce((s, e) => s + (e[f] ?? 0) * e.n, 0) / n;
+    const bx = xs.filter((e) => e.blendMae != null);
+    const bn = bx.reduce((s, e) => s + e.n, 0);
+    return { mae: w('mae'), bias: w('bias'), rmse: Math.sqrt(xs.reduce((s, e) => s + (e.rmse ?? 0) ** 2 * e.n, 0) / n), n, blendMae: bn ? bx.reduce((s, e) => s + e.blendMae * e.n, 0) / bn : null };
+  };
+  const ps = rows.map((r) => r.precip).filter(Boolean);
+  const sum = (f) => ps.reduce((s, p) => s + (p[f] || 0), 0);
+  const hits = sum('hits');
+  const misses = sum('misses');
+  const fa = sum('falseAlarms');
+  const nb = sum('nBrier');
+  const brier = nb ? ps.reduce((s, p) => s + (p.brier ?? 0) * (p.nBrier || 0), 0) / nb : null;
+  return {
+    temp: err('temp'),
+    wind: err('wind'),
+    precip: { pod: hits + misses ? hits / (hits + misses) : null, far: hits + fa ? fa / (hits + fa) : null, precision: hits + fa ? hits / (hits + fa) : null, brier, n: sum('n'), hits, misses, falseAlarms: fa, correctNegatives: sum('correctNegatives'), nBrier: nb },
+  };
+}
+
+const NEAR = ['0-6', '6-24'];
+const MIN_PAIRS = 100; // lämpötilapareja vähintään (noin 10 asemaa × 10 tuntia): muuten tulosta ei kerrota
+const MIN_WET = 20; // sadetunteja vähintään, ennen kuin sateen osumista kerrotaan
+const fmtDayMonth = (ms) => {
+  const d = localNow(ms, 'Europe/Helsinki').date;
+  return `${+d.slice(8, 10)}.${+d.slice(5, 7)}.`;
+};
+const MODEL_NAMES = Object.fromEntries(MODELS.map((m) => [m.key, m.short]));
+const tenths = (x) => Math.max(0, Math.min(10, Math.round(x * 10)));
+
+/**
+ * Tulkinta tavallisella suomella. null = ei mitään näytettävää (ei tiivistelmää).
+ * { state:'early', text } ennen kuin dataa on kertynyt kaksi viikkoa; { state:'ready', lines, foot, data } muuten.
+ * Numeerista varmuusprosenttia ei koskaan anneta: luvut ovat mitattuja virheitä ja osumia.
+ */
+function accuracyInfo(sum, { names = MODEL_NAMES } = {}) {
+  if (!sum) return null;
+  const start = sum.since != null ? fmtDayMonth(sum.since) : null;
+  const near = mergeLeads(sum.last30.buckets, NEAR, 'blend');
+  if (sum.days < MIN_DAYS || near.temp.n < MIN_PAIRS) {
+    return { state: 'early', text: `Osuvuuden mittaus alkoi ${start || 'äskettäin.'} Tulokset näkyvät, kun vertailudataa on kertynyt kaksi viikkoa.`, start };
+  }
+  const days = Math.min(WINDOW_DAYS, sum.last30.days || sum.days);
+  const tomorrow = mergeLeads(sum.last30.buckets, ['24-48'], 'blend');
+  const lines = [];
+  const period = days >= WINDOW_DAYS ? 'Viimeisen 30 päivän aikana' : `Viimeisen ${days} päivän aikana`;
+  lines.push(`${period} lämpötila osui keskimäärin ±${fmtNum(near.temp.mae, 1)}°${tomorrow.temp.n >= MIN_PAIRS ? ` (huomisen ennuste ±${fmtNum(tomorrow.temp.mae, 1)}°)` : ''}.`);
+  const p = near.precip;
+  if (p.hits + p.misses >= MIN_WET && p.precision != null) {
+    lines.push(`Kun satoi, sade oli ennusteessa ${tenths(p.pod)} kertaa 10:stä. Kun ennuste lupasi sadetta, sitä tuli ${tenths(p.precision)} kertaa 10:stä.`);
+  }
+  // Paras yksittäinen malli samoilla tunneilla (malli ei aina kata kaikkia asemia, joten verrataan samoihin pareihin)
+  const keys = Object.keys(sum.last30.buckets['6-24'] || {}).filter((k) => k !== 'blend');
+  let best = null;
+  for (const k of keys) {
+    const m = mergeLeads(sum.last30.buckets, NEAR, k).temp;
+    if (m.n < Math.max(MIN_PAIRS, near.temp.n * 0.5) || m.mae == null || m.blendMae == null) continue;
+    if (!best || m.mae < best.mae) best = { key: k, ...m };
+  }
+  let vs = null;
+  if (best) {
+    const name = names[best.key] || best.key;
+    const d = best.mae - best.blendMae;
+    if (d >= 0.05) {
+      lines.push(`Yhdistelmä osui paremmin kuin yksikään yksittäinen malli: paras malli ${name} ±${fmtNum(best.mae, 1)}°.`);
+      vs = 'better';
+    } else if (d > -0.05) {
+      lines.push(`Yhdistelmä osui yhtä hyvin kuin paras yksittäinen malli (${name} ±${fmtNum(best.mae, 1)}°).`);
+      vs = 'same';
+    } else {
+      lines.push(`Paras yksittäinen malli ${name} osui hieman paremmin: ±${fmtNum(best.mae, 1)}°, yhdistelmä samoilla tunneilla ±${fmtNum(best.blendMae, 1)}°.`);
+      vs = 'worse';
+    }
+  }
+  const foot = `Mitattu ${sum.stations || 'usealla'} Ilmatieteen laitoksen sääasemalla: ennuste tallennetaan ennen kuin sää toteutuu, ja sitä verrataan myöhemmin havaintoon. ± on keskimääräinen ero havaintoon.`;
+  return {
+    state: 'ready',
+    lines,
+    foot,
+    start,
+    data: { days, near: near.temp.mae, tomorrow: tomorrow.temp.n >= MIN_PAIRS ? tomorrow.temp.mae : null, pod: p.hits + p.misses >= MIN_WET ? p.pod : null, precision: p.hits + p.misses >= MIN_WET ? p.precision : null, best: best ? { key: best.key, name: names[best.key] || best.key, mae: best.mae, blendMae: best.blendMae } : null, vs },
+  };
+}
+return { VALIDATION_URL, SUMMARY_VERSION, HOUR_MS, HORIZON_H, WET_MM, KEEP_DAYS, WINDOW_DAYS, MIN_DAYS, LEADS, STATIONS, epochHour, hourIso, utcDay, hourKeys, snapshotStation, OBS_WFS, OBS_PARAMS, obsSeriesUrl, parseObsSeries, mergeObs, obsIndex, leadBucket, accumulate, finalize, buildSummary, parseSummary, fetchAccuracy, mergeLeads, accuracyInfo };
+})();
+
+// ---- advice.js ----
+__m['advice'] = (() => {
+// advice.js: neuvot ja huomiot yhdestä paikasta. Kaikki on koodilla laskettua ("koodi laskee, tekoäly selittää").
+// Samaa logiikkaa käyttävät etusivun vastauskaista, chat ja myöhemmin Androidin widget ja ilmoitukset, joten
+// funktiot ovat puhtaita (ei DOMia, ei verkkoa) ja kynnysarvot on koottu tähän yhteen paikkaan: ne ovat arvioita,
+// joita viritetään käytön myötä.
+//
+// Nimeämisohje: koodin tuottamat arviot ovat "SääÄlyn arvio" tai "SääÄlyn huomio". Sana "varoitus" ja Ilmatieteen
+// laitoksen keltainen/oranssi/punainen kuuluvat vain viranomaisen varoituksille.
+
+const { nowPosition, wetSpans, windowPopPm, wQuantile, spanLabel, hh, endHour } = __m['blend'];
+const { fmtNum, fmtTemp, fmtMm } = __m['util'];
+const { windChill, wetBulb } = __m['phys'];
+
+// ---------- Kynnysarvot ----------
+
+const ADVICE = {
+  // Pukeutuminen: "tuntuu kuin" -lämpötilan korjaukset
+  activityOffset: { walk: 0, wait: -3, bike: -3, run: 8, ski: 8 },
+  // Sateenvarjo: ikkunatodennäköisyys ja määrä
+  umbrella: { yesP: 0.4, maybeP: 0.25, yesMm: 0.5, yesPeak: 0.3, maybeMm: 0.2, maybePeak: 0.1, ensYes: 0.5, ensMaybe: 0.3, windy: 8 },
+  uvShow: 3,
+  gustChip: 14,
+  windChip: 10,
+  // Omat huomiot (rajat perustuvat Ilmatieteen laitoksen varoitusrajoihin, mutta nimi ja ulkoasu ovat eri)
+  gust: { summer: [15, 20, 25], winter: [20, 25, 30] }, // 1.5.–31.10. / 1.11.–30.4. (puuska, m/s)
+  rain1h: [20, 30, 45],
+  rain24h: [50, 70, 120],
+  heat: [27, 30, 35],
+  cold: { south: [-20, -30, -35], central: [-25, -35, -40], north: [-30, -40, -45] },
+};
+
+// ---------- Apuja ----------
+
+const MINUS = '−';
+const trange = (a, b) => (fmtTemp(a) === fmtTemp(b) ? fmtTemp(a) : `${fmtTemp(a)} … ${fmtTemp(b)}`);
+const mps = (v) => `${fmtNum(v)} m/s`;
+const isSummerSeason = (month) => month >= 5 && month <= 10; // 1.5.–31.10.
+
+/** Tunnusluvut tuntivälille from..to (fc.hours-indeksit). */
+function windowStats(fc, from, to) {
+  const hs = fc.hours.slice(Math.max(0, from), to + 1);
+  const o = {
+    from, to, n: hs.length, feelMin: Infinity, feelMax: -Infinity, feelAvg: 0, tmin: Infinity, tmax: -Infinity,
+    wind: 0, iWind: from, gust: 0, gustHi: 0, iGust: from, precip: 0, peak: 0, snowW: 0, popEns: 0, uv: 0, thunder: 0, cloud: 0,
+  };
+  hs.forEach((h, k) => {
+    const i = from + k;
+    o.feelMin = Math.min(o.feelMin, h.feels);
+    o.feelMax = Math.max(o.feelMax, h.feels);
+    o.feelAvg += h.feels;
+    o.tmin = Math.min(o.tmin, h.temp);
+    o.tmax = Math.max(o.tmax, h.temp);
+    if (h.wind > o.wind) [o.wind, o.iWind] = [h.wind, i];
+    if (h.gust > o.gust) [o.gust, o.iGust] = [h.gust, i];
+    o.gustHi = Math.max(o.gustHi, h.gustHi ?? h.gust);
+    o.precip += h.precip;
+    o.peak = Math.max(o.peak, h.precip);
+    o.snowW += h.precip * h.snowShare;
+    if (h.popSrc === 'ens' && h.precip >= 0.05) o.popEns = Math.max(o.popEns, h.pop);
+    o.uv = Math.max(o.uv, h.uv ?? 0);
+    if (h.thunderShare >= 0.2) o.thunder = Math.max(o.thunder, h.thunderShare);
+    o.cloud += h.cloud;
+  });
+  const n = Math.max(1, hs.length);
+  o.feelAvg /= n;
+  o.cloud /= n;
+  o.snowShare = o.precip > 0 ? o.snowW / o.precip : 0;
+  if (!hs.length) Object.assign(o, { feelMin: 0, feelMax: 0, tmin: 0, tmax: 0 });
+  return o;
+}
+
+// ---------- Pukeutuminen ----------
+
+/** Rajat ovat "tuntuu kuin" -lämpötilan ylärajoja. short = kaistan teksti, long = chatin vastaus. */
+const OUTFIT = [
+  { below: -25, key: 'extreme', short: 'Toppatakki ja lämpöalusvaatteet', long: 'Erittäin kylmää: pue lämpöalusvaatteet, villakerros, toppatakki, pipo, kunnon käsineet ja kaulaliina.' },
+  { below: -15, key: 'severe', short: 'Talvitakki ja villakerros', long: 'Kovaa pakkasta: pue lämpöalusvaatteet, villapaita ja talvitakki sekä pipo, hanskat ja lämpimät kengät.' },
+  { below: -7, key: 'cold', short: 'Talvitakki, pipo ja hanskat', long: 'Kylmää: pue talvitakki, pipo, hanskat ja lämpimät kengät. Kerrospukeutuminen toimii hyvin.' },
+  { below: 0, key: 'frost', short: 'Lämmin takki ja pipo', long: 'Pakkasen puolella: pue lämmin takki, pipo ja ohuet hanskat.' },
+  { below: 6, key: 'cool', short: 'Välikausitakki tai tuulitakki', long: 'Viileää: pue lämmin välikausitakki tai tuulitakki. Ohut pipo tai kauluri voi olla paikallaan.' },
+  { below: 12, key: 'mild', short: 'Ohut takki tai huppari', long: 'Melko viileää: pue ohut takki tai paksu huppari.' },
+  { below: 17, key: 'soft', short: 'Ohut kerros, kevyt takki varalle', long: 'Leutoa: pitkähihainen tai ohut kerros riittää. Kevyt takki varalle.' },
+  { below: 22, key: 'warm', short: 'T-paita tai ohut paita riittää', long: 'Lämmintä: t-paita tai ohut paita riittää.' },
+  { below: 28, key: 'hot', short: 'Kevyet ja ilmavat vaatteet', long: 'Lämmintä: kevyet ja ilmavat vaatteet. Muista juoda ja suojautua auringolta.' },
+  { below: 999, key: 'scorching', short: 'Mahdollisimman kevyet vaatteet', long: 'Kuumaa: mahdollisimman kevyet vaatteet, aurinkosuoja ja riittävästi vettä.' },
+];
+
+/**
+ * Pukeutumissuositus aikavälille. activity: walk | wait | bike | run | ski. sensitivity: −3…+3 °C
+ * (negatiivinen = vilkuilee helposti, suositus on lämpimämpi).
+ */
+function outfit(fc, from, to, { activity = 'walk', sensitivity = 0 } = {}) {
+  const st = windowStats(fc, from, to);
+  const base = (st.feelAvg + st.feelMin) / 2;
+  const ref = base + (ADVICE.activityOffset[activity] ?? 0) + sensitivity;
+  const tier = OUTFIT.find((t) => ref < t.below) || OUTFIT.at(-1);
+  const layered = st.feelMax - st.feelMin >= 8;
+  const windproof = st.wind >= 8 || st.gust >= 12;
+  return { ref, base, tier, layered, windproof, feelMin: st.feelMin, feelMax: st.feelMax, wind: st.wind, gust: st.gust, st };
+}
+
+// ---------- Sateenvarjo ----------
+
+/**
+ * Tarvitaanko sateenvarjoa? level: yes | maybe | no. Perustuu mallien ikkunatodennäköisyyteen ("sataako ainakin 0,3 mm
+ * jossain vaiheessa ikkunaa"), joka on rehellisempi kuin tuntikohtainen luku, kun mallit ovat eri mieltä ajoituksesta.
+ */
+function umbrella(fc, from, to, { nowIdx = null } = {}) {
+  const U = ADVICE.umbrella;
+  const spans = wetSpans(fc, from, to);
+  const st = windowStats(fc, from, to);
+  const pm = fc.pm || [];
+  const pwin = pm.length ? windowPopPm(pm, from, to, 0.3, fc.lead0 || 0) : null;
+  const rainingNow = nowIdx != null && fc.hours[nowIdx] && fc.hours[nowIdx].precip >= 0.2 && fc.hours[nowIdx].popAgree >= 0.5;
+  const p = pwin ?? st.popEns;
+  const strong = p >= U.yesP || st.popEns >= U.ensYes;
+  const some = p >= U.maybeP || st.popEns >= U.ensMaybe;
+  let level = 'no';
+  if (rainingNow || (strong && (st.precip >= U.yesMm || st.peak >= U.yesPeak))) level = 'yes';
+  else if (some && (st.precip >= U.maybeMm || st.peak >= U.maybeMm / 2 || st.peak >= U.maybePeak)) level = 'maybe';
+  const first = spans[0] || null;
+  // Olomuoto: lumi ja räntä eivät tarvitse sateenvarjoa vaan päähineen ja kunnon kengät
+  const share = first ? (first.kind === 'snow' ? 1 : first.kind === 'sleet' ? 0.5 : 0) : st.snowShare;
+  const kind = share >= 0.6 ? 'snow' : share >= 0.25 ? 'sleet' : 'rain';
+  // Tuuli sateen aikana: kova tuuli kääntää sateenvarjon
+  let windWet = 0;
+  if (first) for (let i = first.start; i <= first.end; i++) windWet = Math.max(windWet, fc.hours[i].wind);
+  else windWet = st.wind;
+  const windy = windWet >= U.windy;
+  return { level, kind, windy, windWet, pwin, p, total: st.precip, peak: st.peak, spans, first, now: !!rainingNow };
+}
+
+/** Lyhyt aikamääre sateelle kaistan alariville: "sataa nyt, loppuu noin klo 16" tai "sade alkaa klo 14". */
+function rainWhen(fc, u, nowIdx, today) {
+  const s = u.first;
+  if (!s) return '';
+  if (u.now || (nowIdx != null && s.start <= nowIdx)) return `sataa nyt, loppuu noin klo ${endHour(fc.hours[s.end].t)}`;
+  if (s.pwin != null && s.pwin < 0.6) return `sadetta mahdollisesti ${spanLabel(fc, s.start, s.end, today)}`;
+  return `sade alkaa ${spanLabel(fc, s.start, s.start, today)}`;
+}
+
+// ---------- Liukkaus, halla, UV ----------
+
+/**
+ * Liukkausarvio tunneittain: 3 = jäätävää sadetta, 2 = liukasta (jäätyvät märät pinnat, märkä lumi), 1 = kuuraa.
+ * Arvio laskee yhdistelmäennusteesta, joten nollakelin tuntumassa luku on varovainen. Ei ole tiesääpalvelun tieto.
+ */
+function slipperyHours(fc, from, to) {
+  const hits = [];
+  for (let i = from; i <= to; i++) {
+    const h = fc.hours[i];
+    if (!h) continue;
+    const prev = fc.hours.slice(Math.max(0, i - 6), i);
+    const prevT = prev.length ? prev[prev.length - 1].temp : h.temp;
+    const wetBefore = prev.reduce((a, x) => a + (x.temp > 0.5 && x.snowShare < 0.6 ? x.precip : 0), 0);
+    const liquid = h.precip * (1 - h.snowShare);
+    const tw = wetBulb(h.temp, h.hum ?? 85);
+    let level = 0;
+    let why = '';
+    if ((h.frzShare ?? 0) >= 0.3 && h.precip >= 0.05) (level = 3), (why = 'jäätävää sadetta');
+    else if (liquid >= 0.1 && h.temp <= 0 && h.temp >= -6 && tw <= 0.5) (level = 3), (why = 'jäätävää sadetta');
+    else if (wetBefore >= 0.5 && h.temp <= 0 && h.temp <= prevT + 0.3) (level = 2), (why = 'märät pinnat jäätyvät');
+    else if (h.snowShare >= 0.25 && h.precip >= 0.1 && h.temp >= -2 && h.temp <= 1) (level = 2), (why = 'märkää lunta nollakelillä');
+    else if (!h.isDay && h.temp >= -3 && h.temp <= 1.5 && (h.hum ?? 0) >= 90) (level = 1), (why = 'kuuraa');
+    if (level) hits.push({ i, level, why });
+  }
+  return hits;
+}
+
+/** Yhteenveto liukkaudesta: vakavin taso ja sen jakso. */
+function slippery(fc, from, to) {
+  const hits = slipperyHours(fc, from, to);
+  if (!hits.length) return { level: 0, hits };
+  const top = Math.max(...hits.map((x) => x.level));
+  const sel = hits.filter((x) => x.level >= Math.max(top, 2) || x.level === top);
+  const start = sel[0].i;
+  const end = sel.at(-1).i;
+  return { level: top, start, end, why: sel[0].why, hits };
+}
+
+/**
+ * Hallanvaara touko–syyskuussa: maanpinta voi olla nollassa, vaikka ilma on plussalla. Palauttaa ensimmäisen yhtenäisen
+ * yöjakson (start..end), ei koko ikkunan yli, jotta aikamääre ei kata välissä olevaa päivää.
+ */
+function frostRisk(fc, from, to, month) {
+  if (month < 5 || month > 9) return null;
+  const hits = [];
+  for (let i = from; i <= to; i++) {
+    const h = fc.hours[i];
+    if (h.isDay) continue;
+    const d = h.cloud < 30 && h.wind < 3 ? 3 : h.cloud < 70 && h.wind < 5 ? 1.5 : 0.5;
+    if (h.temp > 0 && h.temp - d <= 0) hits.push({ i, hard: false });
+    else if (h.temp <= -2) hits.push({ i, hard: true });
+  }
+  if (!hits.length) return null;
+  let end = 0;
+  while (end + 1 < hits.length && hits[end + 1].i - hits[end].i <= 1) end++;
+  const run = hits.slice(0, end + 1);
+  return { start: run[0].i, end: run.at(-1).i, hard: run.some((x) => x.hard) };
+}
+
+/** UV-indeksi: näytetään vain, kun suojautuminen on järkevää (≥ 3). */
+function uvAdvice(fc, from, to) {
+  let max = 0;
+  let a = -1;
+  let b = -1;
+  for (let i = from; i <= to; i++) {
+    const u = fc.hours[i]?.uv ?? 0;
+    max = Math.max(max, u);
+    if (u >= ADVICE.uvShow) {
+      if (a < 0) a = i;
+      b = i;
+    }
+  }
+  if (max < ADVICE.uvShow) return null;
+  const rounded = Math.round(max);
+  const band = max >= 8 ? 'erittäin korkea' : max >= 6 ? 'korkea' : 'kohtalainen';
+  return { max: rounded, band, start: a, end: b };
+}
+
+// ---------- Omat huomiot ("SääÄlyn huomio") ----------
+
+const LEVEL_WORD = ['', 'huomio', 'vahva huomio', 'erittäin vahva huomio'];
+
+function p80(items) {
+  return wQuantile(items, 0.8);
+}
+
+/**
+ * Sään ääri-ilmiöt aikavälille. Rajat ovat Ilmatieteen laitoksen varoitusrajojen mukaiset, mutta tulos on oma arvio
+ * mallidatasta eikä virallinen varoitus. Puuskissa käytetään mallien painotettua 80. persentiiliä (gustHi), koska mallit
+ * aliarvioivat huippupuuskia ja yksi poikkeava malli ei saa laukaista huomiota yksin.
+ */
+function ownAlerts(fc, from, to, { month = 6, lat = 60 } = {}) {
+  const A = ADVICE;
+  const out = [];
+  const hs = (i) => fc.hours[i];
+  const lbl = (a, b) => spanLabel(fc, a, b, fc.hours[from].t.slice(0, 10));
+  const lvl = (v, th) => (v >= th[2] ? 3 : v >= th[1] ? 2 : v >= th[0] ? 1 : 0);
+
+  // Puuskat
+  const gTh = isSummerSeason(month) ? A.gust.summer : A.gust.winter;
+  let g = { v: 0, i: from };
+  for (let i = from; i <= to; i++) if ((hs(i).gustHi ?? hs(i).gust) > g.v) g = { v: hs(i).gustHi ?? hs(i).gust, i };
+  if (lvl(g.v, gTh)) {
+    const l = lvl(g.v, gTh);
+    let a = g.i;
+    let b = g.i;
+    while (a > from && (hs(a - 1).gustHi ?? hs(a - 1).gust) >= gTh[0]) a--;
+    while (b < to && (hs(b + 1).gustHi ?? hs(b + 1).gust) >= gTh[0]) b++;
+    out.push({ key: 'gust', level: l, title: l >= 3 ? 'Myrskyisiä puuskia' : l === 2 ? 'Erittäin kovia puuskia' : 'Kovia puuskia', text: `Puuskat voivat nousta jopa ${mps(g.v)} ${lbl(a, b)}. Varmista irtotavarat ja varo kaatuvia oksia.`, short: `puuskat jopa ${mps(g.v)} ${lbl(a, b)}`, start: a, end: b });
+  }
+  // Keskituuli (myrsky)
+  const st = windowStats(fc, from, to);
+  if (st.wind >= 21) out.push({ key: 'storm', level: 3, title: 'Myrskytuulta', text: `Keskituuli nousee jopa ${mps(st.wind)} ${lbl(st.iWind, st.iWind)}.`, short: `keskituuli jopa ${mps(st.wind)} ${lbl(st.iWind, st.iWind)}`, start: st.iWind, end: st.iWind });
+
+  // Rankkasade: yksittäisten mallien tuntisade ja jakson kokonaissade (mallien 80. persentiili)
+  const pm = fc.pm || [];
+  if (pm.length) {
+    let hr = { v: 0, i: from };
+    for (let i = from; i <= to; i++) {
+      const items = pm.filter((m) => m.p[i] != null).map((m) => ({ v: m.p[i], w: m.model.weight }));
+      const v = items.length >= 2 ? p80(items) : 0;
+      if (v > hr.v) hr = { v, i };
+    }
+    const l1 = lvl(hr.v, A.rain1h);
+    const days = pm.map((m) => ({ v: m.p.slice(from, Math.min(to, from + 23) + 1).reduce((a, x) => a + (x ?? 0), 0), w: m.model.weight }));
+    const tot = days.length >= 2 ? p80(days) : 0;
+    const l24 = lvl(tot, A.rain24h);
+    if (Math.max(l1, l24)) {
+      const l = Math.max(l1, l24);
+      out.push({ key: 'rain', level: l, title: 'Rankkasateen mahdollisuus', text: l1 >= l24 ? `Tunnissa voi sataa jopa ${fmtMm(hr.v)} ${lbl(hr.i, hr.i)}.` : `Vuorokaudessa voi sataa jopa ${fmtMm(tot)}.`, short: l1 >= l24 ? `jopa ${fmtMm(hr.v)} tunnissa ${lbl(hr.i, hr.i)}` : `jopa ${fmtMm(tot)} vuorokaudessa`, start: hr.i, end: hr.i });
+    }
+  }
+
+  // Helle
+  const tmax = Math.max(...fc.hours.slice(from, to + 1).map((h) => h.temp));
+  const lh = lvl(tmax, A.heat);
+  if (lh) out.push({ key: 'heat', level: lh, title: 'Helle', text: `Ylin lämpötila nousee noin ${fmtTemp(tmax)}. Juo riittävästi ja vältä rasitusta päivän kuumimpaan aikaan.`, short: `ylin noin ${fmtTemp(tmax)}`, start: from, end: to });
+
+  // Kova pakkanen: ilman lämpötila tai tuulen viilennys, alue leveysasteen mukaan
+  const zone = lat >= 66 ? 'north' : lat >= 62.5 ? 'central' : 'south';
+  const cTh = A.cold[zone]; // [keltainen, oranssi, punainen] -raja; omissa huomioissa vain taso 1–3
+  let c = { v: 99, i: from };
+  for (let i = from; i <= to; i++) {
+    const h = hs(i);
+    const v = Math.min(h.temp, h.temp <= 10 ? windChill(h.wind, h.temp) : h.temp);
+    if (v < c.v) c = { v, i };
+  }
+  const lcold = c.v <= cTh[2] ? 3 : c.v <= cTh[1] ? 2 : c.v <= cTh[0] ? 1 : 0;
+  if (lcold) out.push({ key: 'cold', level: lcold, title: 'Kova pakkanen', text: `Pakkanen kiristyy jopa ${MINUS}${fmtNum(Math.abs(c.v))}° (tuulen viilennys mukaan lukien) ${lbl(c.i, c.i)}. Peitä iho ja vältä pitkää oleskelua ulkona.`, short: `jopa ${MINUS}${fmtNum(Math.abs(c.v))}° ${lbl(c.i, c.i)}`, start: c.i, end: c.i });
+
+  // Ukkonen: vain mahdollisuus, ei prosenttia
+  const thMin = month >= 5 && month <= 9 ? 0.2 : 0.6;
+  let t0 = -1;
+  let t1 = -1;
+  for (let i = from; i <= to; i++) {
+    if ((hs(i).thunderShare ?? 0) >= thMin) {
+      if (t0 < 0) t0 = i;
+      t1 = i;
+    }
+  }
+  if (t0 >= 0) out.push({ key: 'thunder', level: 1, title: 'Ukkosen mahdollisuus', text: `Osa malleista ennustaa ukkosta ${lbl(t0, t1)}. Ukkosta ei voi ennustaa tarkasti: seuraa taivasta ja hakeudu ukkosella sisälle.`, short: lbl(t0, t1), start: t0, end: t1 });
+
+  out.forEach((a) => (a.word = LEVEL_WORD[a.level]));
+  return out.sort((a, b) => b.level - a.level);
+}
+
+// ---------- Vastauskaista ----------
+
+/**
+ * Ikkuna, jota vastauskaista koskee: aamulla koko päivä, päivällä seuraavat 6 tuntia, illalla ja yöllä huomisen päivä
+ * (silloin kysytään yleensä seuraavan päivän pukeutumista). Palauttaa fc.hours-indeksit.
+ */
+function verdictWindow(fc, nowMs, force = 'auto') {
+  const { idx, local } = nowPosition(fc, nowMs);
+  const last = fc.hours.length - 1;
+  const h = local.hour;
+  const dayStr = local.date;
+  const findDay = (date, hour) => fc.hours.findIndex((x) => x.t === `${date}T${String(hour).padStart(2, '0')}:00`);
+  if (force === 'tomorrow') {
+    const date = new Date(Date.parse(dayStr + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
+    const a = findDay(date, 7);
+    const b = findDay(date, 17);
+    if (a >= 0 && b >= a) return { from: a, to: b, kind: 'tomorrow', label: 'huomenna', nowIdx: idx, forced: true };
+  }
+  if (force !== 'today' && (h >= 20 || h < 5)) {
+    // Yö: huomisen aamusta iltapäivään (jos kello on 00–04, "huomenna" on tämä päivä)
+    const date = h >= 20 ? new Date(Date.parse(dayStr + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10) : dayStr;
+    const a = findDay(date, 7);
+    const b = findDay(date, 17);
+    if (a >= 0 && b >= a) return { from: a, to: b, kind: 'tomorrow', label: h >= 20 ? 'huomenna' : 'aamulla', nowIdx: idx };
+  }
+  if (h < 9) {
+    const e18 = findDay(dayStr, 18);
+    return { from: idx, to: Math.min(last, Math.max(idx + 1, e18 >= 0 ? e18 : idx + 12)), kind: 'day', label: 'tänään', nowIdx: idx };
+  }
+  return { from: idx, to: Math.min(last, idx + 6), kind: 'soon', label: 'seuraavat tunnit', nowIdx: idx };
+}
+
+/** "ei sadetta klo 21 asti · seuraava sade huomenna klo 00" tai "sade alkaa jo huomenna klo 00", jos ikkunan ulkopuolinen sade alkaa ennen sitä. */
+function dryText(fc, win, nowIdx, today) {
+  const { from, to } = win;
+  const last = fc.hours.length - 1;
+  if (win.kind === 'tomorrow' || win.kind === 'day') {
+    const pre = wetSpans(fc, Math.max(0, from - 4), to).find((sp) => sp.start < from && sp.end >= from - 1);
+    if (pre) return `sade alkaa jo ${spanLabel(fc, pre.start, pre.end, today)}`;
+  }
+  const next = to < last ? wetSpans(fc, to + 1, Math.min(last, to + 36))[0] : null;
+  const base = `ei sadetta klo ${endHour(fc.hours[to].t)} asti`;
+  return next ? `${base} · seuraava sade ${spanLabel(fc, next.start, next.end, today)}` : base;
+}
+
+/**
+ * Vastauskaistan sisältö: enintään neljä kaistaa (takki, sateenvarjo + kaksi tärkeintä lisäkaistaa) ja yksi koodilla tehty lause.
+ * Ääri-ilmiöt (alerts) palautetaan erikseen: ne näytetään sivun yläreunan huomiokaistalla, ei neuvojen joukossa.
+ * opts.nowcast: tutkaennuste (nowcast.js) jos saatavilla; opts.month, opts.lat; opts.activity, opts.sensitivity.
+ */
+function verdict(fc, nowMs, opts = {}) {
+  const win = verdictWindow(fc, nowMs, opts.window);
+  const { from, to, nowIdx } = win;
+  const today = fc.hours[nowIdx].t.slice(0, 10);
+  const month = opts.month ?? +today.slice(5, 7);
+  const lat = opts.lat ?? fc.lat ?? 60;
+  const future = win.kind === 'tomorrow'; // huomisen ikkunassa "nyt" ei ole olennainen
+  const a = fc.hours[from].t;
+  const b = fc.hours[to].t;
+  win.caption = win.kind === 'soon' ? 'Seuraavat 6 tuntia' : `${win.kind === 'tomorrow' ? 'Huomenna' : 'Tänään'} klo ${hh(a)}–${endHour(b)}`;
+  const o = outfit(fc, from, to, opts);
+  const u = umbrella(fc, from, to, { nowIdx: future ? null : nowIdx });
+  const sl = slippery(fc, from, to);
+  const uv = uvAdvice(fc, from, to);
+  const fr = frostRisk(fc, from, to, month);
+  const alerts = ownAlerts(fc, from, Math.min(fc.hours.length - 1, Math.max(to, nowIdx + 24)), { month, lat });
+  const chips = [];
+  const parts = [];
+
+  // Takki
+  const extras = [];
+  if (o.windproof && o.ref < 17) extras.push('tuulenpitävä uloin kerros');
+  if (o.layered) extras.push('kerrospukeutuminen');
+  chips.push({ key: 'coat', level: 'info', text: o.tier.short, sub: `tuntuu kuin ${trange(o.feelMin, o.feelMax)}`, extras });
+  parts.push(o.ref >= 22 ? 'Takkia ei tarvita' : `Pukeudu: ${o.tier.short.charAt(0).toLowerCase()}${o.tier.short.slice(1)}`);
+
+  // Sateenvarjo, tutkaennusteen kanssa
+  const nc = !future && opts.nowcast && opts.nowcast.ok ? opts.nowcast : null;
+  let level = u.level;
+  let sub = '';
+  if (nc) {
+    if (nc.state === 'wet') (level = 'yes'), (sub = nc.endMin != null ? `sataa nyt, loppuu noin ${nc.endMin} min kuluttua` : 'sataa nyt');
+    else if (nc.startMin != null && nc.startMin <= 120) (level = level === 'no' ? 'yes' : level), (sub = `sade alkaa noin ${nc.startMin} min kuluttua`);
+  }
+  if (!sub) sub = rainWhen(fc, u, future ? null : nowIdx, today);
+  const lead = sub ? sub.split(' · ')[0] : '';
+  const kindWord = u.kind === 'snow' ? 'Lunta' : u.kind === 'sleet' ? 'Räntää' : 'Sadetta';
+  let text;
+  let part;
+  if (level === 'no') {
+    text = 'Ei sateenvarjoa';
+    sub = dryText(fc, win, nowIdx, today);
+    part = 'Sateenvarjoa ei tarvita';
+  } else if (u.kind === 'snow') {
+    text = level === 'yes' ? 'Lunta tulossa' : 'Lumikuuron mahdollisuus';
+    sub = [sub, 'huppu tai pipo, pitävät kengät'].filter(Boolean).join(' · ');
+    part = `${kindWord} on tulossa${lead ? ` (${lead})` : ''}`;
+  } else if (u.kind === 'sleet') {
+    text = level === 'yes' ? 'Räntää tulossa' : 'Räntäkuuron mahdollisuus';
+    sub = [sub, 'vedenpitävät kengät'].filter(Boolean).join(' · ');
+    part = `${kindWord} on tulossa${lead ? ` (${lead})` : ''}`;
+  } else if (u.windy) {
+    text = level === 'yes' ? 'Sadetakki, ei sateenvarjoa' : 'Sadetakki varalle';
+    sub = [sub, `tuulee ${mps(u.windWet)}`].filter(Boolean).join(' · ');
+    part = `Ota sadetakki${lead ? ` (${lead})` : ''}: tuuli on liian kova sateenvarjolle`;
+  } else {
+    text = level === 'yes' ? 'Sateenvarjo mukaan' : 'Sateenvarjo varmuuden vuoksi';
+    part = `${level === 'yes' ? 'Ota sateenvarjo mukaan' : 'Sateenvarjo voi olla tarpeen'}${lead ? ` (${lead})` : ''}`;
+  }
+  chips.push({ key: 'umbrella', level, text, sub, kind: u.kind });
+  parts.push(part);
+
+  // Lisäkaistat tärkeysjärjestyksessä
+  const extra = [];
+  if (sl.level >= 2 || (sl.level === 1 && win.kind !== 'soon')) {
+    const when = spanLabel(fc, sl.start, sl.end, today);
+    extra.push({ pri: 90 + sl.level, chip: { key: 'slippery', level: sl.level >= 2 ? 'warn' : 'info', text: sl.level === 3 ? 'Erittäin liukasta' : sl.level === 2 ? 'Liukkaan riski' : 'Kuuraa mahdollista', sub: `${when}: ${sl.why}` }, part: sl.level >= 2 ? `Liukkaan riski ${when}` : '' });
+  }
+  if (o.st.gust >= ADVICE.gustChip && !alerts.some((x) => x.key === 'gust' || x.key === 'storm')) extra.push({ pri: 60, chip: { key: 'wind', level: 'info', text: 'Tuulee kovaa', sub: `puuskat jopa ${mps(o.st.gust)} ${spanLabel(fc, o.st.iGust, o.st.iGust, today)}` }, part: `Tuulee kovaa (puuskat ${mps(o.st.gust)})` });
+  if (uv) extra.push({ pri: 50, chip: { key: 'uv', level: 'info', text: `UV ${uv.max} · ${uv.band}`, sub: `suojaudu ${spanLabel(fc, uv.start, uv.end, today)}` }, part: '' });
+  if (fr) extra.push({ pri: 55, chip: { key: 'frost', level: 'info', text: fr.hard ? 'Kova halla mahdollinen' : 'Hallanvaara', sub: `yöllä ${spanLabel(fc, fr.start, fr.end, today)}` }, part: 'Hallanvaara yöllä' });
+  const fog = fc.hours.slice(from, to + 1).map((h, k) => ({ h, i: from + k })).filter((x) => x.h.sym === 'fog');
+  if (fog.length) extra.push({ pri: 45, chip: { key: 'fog', level: 'info', text: 'Sumua mahdollista', sub: `näkyvyys voi olla heikko ${spanLabel(fc, fog[0].i, fog.at(-1).i, today)}` }, part: '' });
+  extra.sort((x, y) => y.pri - x.pri);
+  for (const e of extra.slice(0, 2)) {
+    chips.push(e.chip);
+    if (e.part) parts.push(e.part);
+  }
+  return { win, chips, alerts, sentence: `${parts.join('. ')}.`, outfit: o, umbrella: { ...u, level }, slippery: sl, uv, frost: fr };
+}
+
+/** Pelkkä chatin pukeutumisteksti (sama laskenta kuin kaistalla). */
+function outfitSentence(o) {
+  return o.tier.long;
+}
+return { ADVICE, windowStats, OUTFIT, outfit, umbrella, rainWhen, slipperyHours, slippery, frostRisk, uvAdvice, ownAlerts, verdictWindow, verdict, outfitSentence };
+})();
+
+// ---- headline.js ----
+__m['headline'] = (() => {
+// headline.js: etusivun, tuntien, viikon ja varmuuden otsikot yhdestä paikasta.
+// Kaikki sadeajat lasketaan samoista sadejaksoista (wetSpans / rainSpansFrom), jotta eri näkymät kertovat saman ajan.
+// Puhtaita funktioita: ei DOMia, ei verkkoa.
+
+const { nowPosition, rainSpansFrom, wetSpans, confidence, modelSeries } = __m['blend'];
+const { outfit, slippery, ADVICE } = __m['advice'];
+const { fmtTemp, fmtNum, weekday, fmtDM, addDays, cap } = __m['util'];
+
+// ---------- Apuja ----------
+
+/** "07" -> "7": juoksevassa tekstissä tunnit ilman etunollaa ("klo 7"). */
+const H = (iso) => String(+iso.slice(11, 13));
+/** Jakson viimeisen märän tunnin jälkeinen tunti: sade loppuu "klo 16" kun viimeinen märkä tunti on 15. */
+const after = (iso) => String((+iso.slice(11, 13) + 1) % 24);
+/** "klo 16 asti" / "keskiyöhön asti" */
+const kloAsti = (h) => (h === '0' ? 'keskiyöhön' : `klo ${h}`);
+
+const ESS = { su: 'sunnuntaina', ma: 'maanantaina', ti: 'tiistaina', ke: 'keskiviikkona', to: 'torstaina', pe: 'perjantaina', la: 'lauantaina' };
+
+/** Päivä essiivissä: "tänään", "huomenna", "maanantaina". */
+function dayEss(date, today) {
+  if (date === today) return 'tänään';
+  if (date === addDays(today, 1)) return 'huomenna';
+  return ESS[weekday(date)];
+}
+
+/** Hetken nimi tekstissä: "klo 16", "huomenna klo 7", "yöllä klo 2", "ma klo 11". */
+function whenText(iso, today, nowHour = 12) {
+  const d = iso.slice(0, 10);
+  const h = +iso.slice(11, 13);
+  if (d === today) return `klo ${h}`;
+  if (d === addDays(today, 1)) return h === 0 ? 'keskiyöllä' : nowHour >= 18 && h < 6 ? `yöllä klo ${h}` : `huomenna klo ${h}`;
+  return `${weekday(d)} klo ${h}`;
+}
+
+const idxAt = (fc, date, hour) => fc.hours.findIndex((x) => x.t === `${date}T${String(hour).padStart(2, '0')}:00`);
+
+const KIND = {
+  rain: { word: 'Sade', now: 'Sataa nyt.', noun: 'sadetta' },
+  snow: { word: 'Lumisade', now: 'Sataa lunta.', noun: 'lunta' },
+  sleet: { word: 'Räntäsade', now: 'Sataa räntää.', noun: 'räntää' },
+};
+
+/** Tuulee sateen aikana niin kovaa, että sateenvarjo kääntyy. */
+function windyDuring(fc, s) {
+  let w = 0;
+  for (let i = s.start; i <= s.end; i++) w = Math.max(w, fc.hours[i]?.wind ?? 0);
+  return w >= ADVICE.umbrella.windy;
+}
+
+/** Toiminto rivin alkuun: mitä sade tarkoittaa käytännössä. */
+function actionLine(fc, s, now) {
+  if (s.kind === 'snow') return now ? 'Sataa lunta.' : s.pwin != null && s.pwin < 0.6 ? 'Lumikuuro mahdollinen.' : 'Lunta tulossa.';
+  if (s.kind === 'sleet') return now ? 'Sataa räntää.' : s.pwin != null && s.pwin < 0.6 ? 'Räntäkuuro mahdollinen.' : 'Räntää tulossa.';
+  if (windyDuring(fc, s)) return 'Sadetakki mukaan.';
+  return now || s.pwin == null || s.pwin >= 0.6 ? 'Sateenvarjo mukaan.' : 'Sateenvarjo varmuuden vuoksi.';
+}
+
+/** Kuinka pitkään sade jatkuu, kun sataa jo. */
+function untilLine(fc, s, today) {
+  const word = KIND[s.kind]?.word || 'Sade';
+  const len = s.end - s.start + 1;
+  if (len >= 20) return s.kind === 'snow' ? 'Lumisade jatkuu koko vuorokauden.' : `${word} jatkuu koko vuorokauden.`;
+  const endIso = fc.hours[Math.min(fc.hours.length - 1, s.end + 1)]?.t || fc.hours[s.end].t;
+  const d = endIso.slice(0, 10);
+  if (d === today || after(fc.hours[s.end].t) === '0') return `${word} jatkuu ${kloAsti(after(fc.hours[s.end].t))} asti.`;
+  if (d === addDays(today, 1)) return +endIso.slice(11, 13) <= 9 ? `${word} jatkuu huomisaamuun.` : `${word} jatkuu huomiseen klo ${H(endIso)} asti.`;
+  return `${word} jatkuu ${dayEss(d, today)} asti.`;
+}
+
+/** Sadejaksot, jotka osuvat väliin from..to (myös ennen väliä alkaneet). */
+function spansIn(fc, from, to) {
+  return wetSpans(fc, Math.max(0, from - 12), to).filter((s) => s.end >= from && s.start <= to);
+}
+
+/** Seuraava sade hetkestä fromIdx eteenpäin koko ennusteen ajalta, tai null. */
+function nextRain(fc, fromIdx) {
+  const last = fc.hours.length - 1;
+  if (fromIdx > last) return null;
+  return wetSpans(fc, fromIdx, last)[0] || null;
+}
+
+/** "Seuraava sade ma klo 11." tai "Ei sadetta lähipäivinä." */
+function nextRainLine(fc, fromIdx, today, nowHour = 12) {
+  const s = nextRain(fc, fromIdx);
+  if (!s) return 'Ei sadetta lähipäivinä.';
+  const noun = s.kind === 'snow' ? 'lumisade' : s.kind === 'sleet' ? 'räntäsade' : 'sade';
+  return `Seuraava ${noun} ${whenText(fc.hours[s.start].t, today, nowHour)}.`;
+}
+
+function slipperyLine(fc, from, to, today, nowHour) {
+  const sl = slippery(fc, from, to);
+  if (sl.level < 2) return '';
+  const a = fc.hours[sl.start].t;
+  const b = fc.hours[sl.end].t;
+  const prefix = a.slice(0, 10) === today ? '' : a.slice(0, 10) === addDays(today, 1) ? (nowHour >= 18 && +a.slice(11, 13) < 9 ? 'aamulla ' : 'huomenna ') : `${weekday(a.slice(0, 10))} `;
+  const range = sl.start === sl.end ? `klo ${H(a)}` : `klo ${H(a)}–${after(b)}`;
+  return `${sl.level === 3 ? 'Erittäin liukasta' : 'Liukasta'} ${prefix}${range}.`;
+}
+
+function gustLine(fc, from, to) {
+  let g = 0;
+  for (let i = from; i <= to; i++) g = Math.max(g, fc.hours[i]?.gust ?? 0);
+  return g >= ADVICE.gustChip ? `Puuskat jopa ${fmtNum(g)} m/s.` : '';
+}
+
+const coatLine = (o) => (o.ref >= 22 ? 'Takkia ei tarvita.' : `${cap(o.tier.short)}.`);
+
+// ---------- Etusivu ----------
+
+/** Tämän päivän tarkasteluväli: nyt … klo 22 (vähintään 6 tuntia). */
+function todayWindow(fc, nowMs) {
+  const { idx, local } = nowPosition(fc, nowMs);
+  const last = fc.hours.length - 1;
+  const e22 = idxAt(fc, local.date, 22);
+  return { from: idx, to: Math.min(last, Math.max(e22 >= 0 ? e22 : idx, idx + 6)), idx, local };
+}
+
+/** Huomisen päiväväli klo 7–21. null, jos ennuste ei ulotu huomiseen. */
+function tomorrowWindow(fc, nowMs) {
+  const { idx, local } = nowPosition(fc, nowMs);
+  const d = addDays(local.date, 1);
+  const a = idxAt(fc, d, 7);
+  let b = idxAt(fc, d, 21);
+  if (a < 0) return null;
+  if (b < 0) b = fc.hours.length - 1;
+  return { from: a, to: b, idx, local, date: d };
+}
+
+const ILL = { su: 'sunnuntaihin', ma: 'maanantaihin', ti: 'tiistaihin', ke: 'keskiviikkoon', to: 'torstaihin', pe: 'perjantaihin', la: 'lauantaihin' };
+
+/** "klo 16", yöllä "klo 2", huomenna "huomiseen klo 14": käytetään muodossa "Kuivaa … asti". */
+function untilWhen(iso, today, nowHour) {
+  const d = iso.slice(0, 10);
+  const h = +iso.slice(11, 13);
+  if (d === addDays(today, 1) && h === 0) return 'keskiyöhön';
+  if (d === today || (d === addDays(today, 1) && nowHour >= 18 && h < 9)) return `klo ${h}`;
+  if (d === addDays(today, 1)) return `huomiseen klo ${h}`;
+  return `${ILL[weekday(d)]} klo ${h}`;
+}
+
+/**
+ * Etusivun otsikko. Kuivana päivänä ensin takki, sateella ensin sateenvarjo ja todellinen alkamis- tai loppumisaika.
+ * day: 'today' | 'tomorrow'. nowcast: tutkaennusteen tulkinta (nowcast.js) tai null.
+ * Palauttaa { l1, l2, small, wet, kicker, outfit }.
+ */
+function homeHeadline(fc, nowMs, { day = 'today', sensitivity = 0, nowcast = null } = {}) {
+  if (day === 'tomorrow') {
+    const w = tomorrowWindow(fc, nowMs);
+    if (w) return tomorrowHeadline(fc, w, sensitivity);
+  }
+  const { from, to, idx, local } = todayWindow(fc, nowMs);
+  const today = local.date;
+  const hour = local.hour;
+  const o = outfit(fc, from, to, { sensitivity });
+  const spans = rainSpansFrom(fc, idx, 48);
+  const h0 = fc.hours[idx];
+  const nc = nowcast && nowcast.ok ? nowcast : null;
+  // Sataako nyt: tutka ratkaisee, kun se on käytettävissä. Muuten mallien yhteinen sade tällä tunnilla.
+  const cur = spans.find((s) => s.start <= idx);
+  const modelNow = h0.precip >= 0.2 && (h0.popAgree ?? 0) >= 0.5;
+  const wetNow = nc ? nc.state === 'wet' : Boolean(cur && modelNow);
+  const sl = slipperyLine(fc, from, to, today, hour);
+
+  if (wetNow) {
+    const s = cur || { start: idx, end: idx, kind: h0.snowShare >= 0.6 ? 'snow' : h0.snowShare >= 0.25 ? 'sleet' : 'rain', pwin: 1 };
+    let l2 = untilLine(fc, s, today);
+    if (nc && nc.endMin != null && nc.endMin <= 90) l2 = `${KIND[s.kind]?.word || 'Sade'} lakkaa noin ${nc.endMin} min kuluttua.`;
+    return { l1: actionLine(fc, s, true), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker: '', outfit: o };
+  }
+
+  // Tuleva sade tämän päivän välillä. Kun tutka sanoo "kuivaa nyt", mallin seuraavan tunnin sade ei riitä.
+  const soon = spans.find((s) => s.start <= to && (!nc || s.end > idx + 1));
+  const ncSoon = nc && nc.startMin != null && nc.startMin <= 120;
+  if (soon || ncSoon) {
+    const s = soon || { start: idx + 1, end: idx + 2, kind: 'rain', pwin: 0.7 };
+    const word = KIND[s.kind]?.word || 'Sade';
+    let l2;
+    if (ncSoon) {
+      l2 = nc.startMin < 60 ? `${word} alkaa noin ${Math.max(5, nc.startMin)} min kuluttua.` : `${word} alkaa noin klo ${clockOf(nowMs + nc.startMin * 60000, fc.tz)}.`;
+    } else if (s.start <= idx) {
+      l2 = `${s.kind === 'snow' ? 'Lumikuuroja' : s.kind === 'sleet' ? 'Räntäkuuroja' : 'Sadekuuroja'} mahdollisia ${kloAsti(after(fc.hours[s.end].t))} asti.`;
+    } else {
+      l2 = `${word} alkaa ${s.timingUncertain ? 'noin ' : ''}${whenText(fc.hours[s.start].t, today, hour)}.`;
+    }
+    return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker: '', outfit: o };
+  }
+
+  // Kuivaa koko tarkasteluvälin
+  const next = spans.find((s) => s.start > to) || nextRain(fc, to + 1);
+  const near = next && next.start - idx < 12;
+  const l2 = near ? `Kuivaa ${untilWhen(fc.hours[next.start].t, today, hour)} asti.` : hour >= 18 || hour < 5 ? 'Kuivaa koko yön.' : 'Kuivaa koko päivän.';
+  const small = sl || gustLine(fc, from, to) || (near ? '' : nextRainLine(fc, to + 1, today, hour));
+  return { l1: coatLine(o), l2, small, wet: false, kicker: '', outfit: o };
+}
+
+function clockOf(ms, tz) {
+  try {
+    return new Date(ms).toLocaleTimeString('fi-FI', { hour: 'numeric', minute: '2-digit', timeZone: tz }).replace(':', '.');
+  } catch {
+    return new Date(ms).toLocaleTimeString('fi-FI', { hour: 'numeric', minute: '2-digit' }).replace(':', '.');
+  }
+}
+
+function tomorrowHeadline(fc, w, sensitivity) {
+  const { from, to, date, local } = w;
+  const today = local.date;
+  const o = outfit(fc, from, to, { sensitivity });
+  const kicker = `Huomenna ${weekday(date)} ${fmtDM(date)}`;
+  const spans = spansIn(fc, from, to);
+  if (spans.length) {
+    const s = spans[0];
+    const word = KIND[s.kind]?.word || 'Sade';
+    const cover = Math.min(s.end, to) - Math.max(s.start, from) + 1;
+    let l2;
+    if (cover >= 10) l2 = s.kind === 'snow' ? 'Lunta koko päivän.' : s.kind === 'sleet' ? 'Räntää koko päivän.' : 'Sataa koko päivän.';
+    else if (s.start < from) l2 = `${cap(KIND[s.kind]?.noun || 'sadetta')} ${kloAsti(after(fc.hours[s.end].t))} asti.`;
+    else l2 = `${word} alkaa ${s.timingUncertain ? 'noin ' : ''}klo ${H(fc.hours[s.start].t)}.`;
+    const sl = slipperyLine(fc, from, to, date, 12);
+    return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker, outfit: o };
+  }
+  const small = slipperyLine(fc, from, to, date, 12) || gustLine(fc, from, to) || nextRainLine(fc, to + 1, today, 12);
+  return { l1: coatLine(o), l2: 'Kuivaa koko päivän.', small, wet: false, kicker, outfit: o };
+}
+
+/** Huomisen tiivis kuva etusivun sankarille: ylin, aamun lämpötila, päivän sää ja tuuli. */
+function tomorrowHero(fc, nowMs) {
+  const w = tomorrowWindow(fc, nowMs);
+  if (!w) return null;
+  const d = fc.days.find((x) => x.date === w.date);
+  if (!d) return null;
+  const morning = fc.hours[idxAt(fc, w.date, 7)] || fc.hours[w.from];
+  let wind = 0;
+  for (let i = w.from; i <= w.to; i++) wind = Math.max(wind, fc.hours[i].wind);
+  return { date: w.date, tmax: d.tmax, tmin: d.tmin, morning: morning.temp, sym: d.sym, wind, from: w.from, to: w.to };
+}
+
+// ---------- Tunnit ----------
+
+/** Tunnit-näkymän otsikko seuraavalle vuorokaudelle. */
+function hoursHeadline(fc, nowMs, nowcast = null) {
+  const { idx, local } = nowPosition(fc, nowMs);
+  const today = local.date;
+  const hour = local.hour;
+  const nc = nowcast && nowcast.ok ? nowcast : null;
+  // Tutka ratkaisee nykyhetken kuten etusivulla: kun se sanoo "ei sada nyt", kuluva tunti ei ole sadetta.
+  const s = rainSpansFrom(fc, nc && nc.state !== 'wet' ? idx + 1 : idx, 24)[0];
+  const endIso = (sp) => fc.hours[Math.min(fc.hours.length - 1, sp.end + 1)].t;
+  const close = s && s.start <= idx + 3 ? s : null; // mallin sade, joka osuu tutkan ajoitukseen
+  if (nc && nc.state === 'wet') {
+    const word = KIND[close?.kind]?.word || 'Sade';
+    let l2 = '';
+    if (nc.endMin != null && nc.endMin <= 90) l2 = `${word} lakkaa noin ${nc.endMin} min kuluttua.`;
+    else if (close) l2 = close.end - idx + 1 >= 24 ? `${word} jatkuu koko vuorokauden.` : `${word} lakkaa ${whenText(endIso(close), today, hour)}.`;
+    return [KIND[close?.kind]?.now || 'Sataa nyt.', l2];
+  }
+  if (nc && nc.startMin != null && nc.startMin <= 120) {
+    const word = KIND[close?.kind]?.word || 'Sade';
+    const noun = cap(KIND[close?.kind]?.noun || 'sadetta');
+    const l1 = nc.startMin < 60 ? `${word} alkaa noin ${Math.max(5, nc.startMin)} min kuluttua.` : `${word} alkaa noin klo ${clockOf(nowMs + nc.startMin * 60000, fc.tz)}.`;
+    let l2 = '';
+    if (close) l2 = close.end - idx + 1 >= 24 ? `${noun} koko vuorokauden.` : close.end - close.start + 1 >= 12 ? `${noun} pitkään.` : `${noun} ${untilWhen(endIso(close), today, hour)} asti.`;
+    return [l1, l2];
+  }
+  if (s && s.start <= idx) {
+    const word = KIND[s.kind]?.word || 'Sade';
+    const l2 = s.end - idx + 1 >= 24 ? `${word} jatkuu koko vuorokauden.` : `${word} lakkaa ${whenText(endIso(s), today, hour)}.`;
+    return [KIND[s.kind]?.now || 'Sataa nyt.', l2];
+  }
+  if (s) {
+    const noun = KIND[s.kind]?.noun || 'sadetta';
+    const l2 = s.end - s.start + 1 >= 12 ? `Sitten ${noun} pitkään.` : `Sitten ${noun} ${untilWhen(endIso(s), today, hour)} asti.`;
+    return [`Kuivaa ${untilWhen(fc.hours[s.start].t, today, hour)} asti.`, l2];
+  }
+  return ['Kuivaa koko vuorokauden.', nextRainLine(fc, idx + 24, today, hour)];
+}
+
+// ---------- Viikko ----------
+
+const isWetDay = (d) => /rain|drizzle|sleet|snow|thunder/.test(d.sym) || d.precip >= 1;
+const kindOfDay = (d) => (/snow/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
+
+/** Viikon otsikko: lämpötilan suunta ja sateet. days: fc.days (7 ensimmäistä). */
+function weekHeadline(days, today) {
+  const ds = days.slice(0, 7);
+  if (!ds.length) return ['', ''];
+  // Lämpötila
+  let t;
+  const firstMax = ds[0].tmax;
+  const thaw = ds.findIndex((d, i) => i > 0 && d.tmax >= 1);
+  const freeze = ds.findIndex((d, i) => i > 0 && d.tmax < -0.5);
+  if (firstMax < 0 && thaw > 0) t = `Pakkanen hellittää ${dayEss(ds[thaw].date, today)}.`;
+  else if (firstMax >= 1 && freeze > 0) t = `Pakkanen palaa ${dayEss(ds[freeze].date, today)}.`;
+  else {
+    const n = Math.min(2, ds.length);
+    const a = ds.slice(0, n).reduce((x, d) => x + d.tmax, 0) / n;
+    const b = ds.slice(-n).reduce((x, d) => x + d.tmax, 0) / n;
+    t = b - a >= 3 ? 'Viikon aikana lämpenee.' : a - b >= 3 ? 'Viikon aikana kylmenee.' : 'Lämpötila pysyy ennallaan.';
+  }
+  // Sade
+  const wet = ds.map((d, i) => ({ d, i })).filter((x) => isWetDay(x.d));
+  let r;
+  const nounOf = (d) => ({ rain: 'sadetta', snow: 'lunta', sleet: 'räntää' })[kindOfDay(d)];
+  if (!wet.length) r = 'Kuivaa koko viikon.';
+  else if (wet.length >= ds.length - 1) r = wet.filter((x) => kindOfDay(x.d) === 'snow').length > wet.length / 2 ? 'Lumisateita lähes koko viikon.' : 'Sateista lähes koko viikon.';
+  else if (wet.length === 1) r = `${cap(dayEss(wet[0].d.date, today))} ${nounOf(wet[0].d)}.`;
+  else {
+    const run = wet.every((x, k) => k === 0 || x.i === wet[k - 1].i + 1);
+    const lastIdx = ds.length - 1;
+    if (run && wet.at(-1).i === lastIdx && wet.length >= 3) r = `Sateinen jakso alkaa ${dayEss(wet[0].d.date, today)}.`;
+    else if (wet.length === 2) r = `${cap(nounOf(wet[0].d))} ${dayEss(wet[0].d.date, today)} ja ${dayEss(wet[1].d.date, today)}.`;
+    else {
+      const most = wet.reduce((m, x) => (x.d.precip > m.d.precip ? x : m), wet[0]);
+      r = `Sadetta useana päivänä, eniten ${dayEss(most.d.date, today)}.`;
+    }
+  }
+  return [t, r];
+}
+
+/** "Viikonloppuna: la −6…+1°, su +1…+4°, su sadetta." tai '' (ei viikonloppua näkyvissä tai on jo sunnuntai). */
+function weekendLine(days, today) {
+  const wd = weekday(today);
+  if (wd === 'su') return '';
+  const we = days.slice(0, 7).filter((d) => ['la', 'su'].includes(weekday(d.date)) && d.date >= today);
+  if (!we.length) return '';
+  const parts = we.map((d) => `${weekday(d.date)} ${fmtTemp(d.tmin)}…${fmtTemp(d.tmax)}`);
+  const wetDays = we.filter(isWetDay).map((d) => `${weekday(d.date)} ${({ rain: 'sadetta', snow: 'lunta', sleet: 'räntää' })[kindOfDay(d)]}`);
+  const label = wd === 'la' ? 'Viikonloppu' : 'Viikonloppuna';
+  return `${label}: ${[...parts, ...wetDays].join(', ')}.`;
+}
+
+/** Liukkaus päivälle: 0 = ei, 2 = liukasta, 3 = erittäin liukasta. */
+function daySlippery(fc, d) {
+  const { level } = slippery(fc, d.from, d.to);
+  return level >= 2 ? level : 0;
+}
+
+// ---------- Varmuus ----------
+
+// Mittari on mallien yksimielisyys, ei mitattu osuvuus: sanat kertovat sen, eivätkä lupaa luotettavuutta, jota ei ole verrattu havaintoihin.
+const WORD = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli' };
+const AGREE = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli vastasi' };
+
+/** Yhden mallin keskimääräinen poikkeama yhdistelmästä välillä from..to. null, jos mallilla ei ole dataa välille. */
+function modelDeviation(r, fc, from, to) {
+  const T = modelSeries(r, fc, 'temperature_2m');
+  if (!T) return null;
+  let n = 0;
+  let sum = 0;
+  for (let i = from; i <= to; i++) {
+    const v = T[i];
+    if (v == null) continue;
+    n++;
+    sum += v - fc.hours[i].temp;
+  }
+  return n >= Math.max(1, (to - from + 1) * 0.5) ? sum / n : null;
+}
+
+/** Varmuus yhdelle välille: sama mittari (confidence) kuin muualla sovelluksessa, helmet malleittain ja sateen ajoitus. */
+function certFor(fc, results, from, to, leadH) {
+  const len = to - from + 1;
+  const c = confidence(fc, from, len, leadH);
+  const pearls = (results || [])
+    .map((r, k) => ({ r, k }))
+    .filter(({ r }) => !r.skipped && !r.coverage)
+    .map(({ r, k }) => {
+      const dev = r.ok ? modelDeviation(r, fc, from, to) : null;
+      return { key: r.model.key, short: r.model.short || r.model.label, k, dev };
+    });
+  // Sateen alkamisaika vain, jos sade alkaa välin aikana (ei jo valmiiksi sataessa)
+  const span = wetSpans(fc, Math.max(0, from - 6), to).find((x) => x.end >= from && x.start <= to) || null;
+  let rain = '';
+  if (span && span.start > from) {
+    const noun = span.kind === 'snow' ? 'lumisade' : span.kind === 'sleet' ? 'räntäsade' : 'sade';
+    const at = (i) => (+fc.hours[i].t.slice(11, 13) === 0 ? 'keskiyöllä' : `klo ${H(fc.hours[i].t)}`);
+    const lo = span.startLo ?? span.start;
+    const hi = span.startHi ?? span.start;
+    if (hi - lo >= 2 && fc.hours[lo] && fc.hours[hi]) rain = `${noun} alkaa klo ${H(fc.hours[lo].t)}–${H(fc.hours[hi].t)} mallista riippuen`;
+    else rain = `${noun} alkaa ${at(span.start)}`;
+  }
+  const sd = c.avg;
+  const parts = [];
+  const temp = `lämpötilassa useimmat mallit ±${fmtNum(Math.max(0.1, sd), 1)}°`;
+  if (c.level === 'single') parts.push('vertailua ei voi tehdä');
+  else if (c.why === 'rain') parts.push(rain ? `ero sateen ajoituksessa: ${rain}` : 'ero sateen ajoituksessa', temp);
+  else if (c.why === 'wind') parts.push('ero tuulen voimakkuudessa', temp);
+  else {
+    parts.push(temp);
+    if (rain) parts.push(rain);
+  }
+  return { level: c.level, word: WORD[c.level], agree: AGREE[c.level], sd, why: c.why, pearls, rain, sub: parts.join(' · '), from, to };
+}
+
+/** Tänään (nyt … klo 22) ja huomenna (klo 6–22). results: mallien vastaukset (helmiä varten). */
+function certaintyInfo(fc, results, nowMs) {
+  const tw = todayWindow(fc, nowMs);
+  const today = certFor(fc, results, tw.from, tw.to, 0);
+  const d1 = addDays(tw.local.date, 1);
+  const a = idxAt(fc, d1, 6);
+  let b = idxAt(fc, d1, 22);
+  if (b < 0) b = fc.hours.length - 1;
+  const tomorrow = a >= 0 ? certFor(fc, results, a, b, Math.max(0, a - tw.idx)) : null;
+  const l1 = today.level === 'single' ? 'Vain yksi malli vastasi.' : `Tänään ${today.word}.`;
+  let l2 = '';
+  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level ? `Huomennakin ${tomorrow.word.replace(/^mallit /, '')}.` : `Huomenna ${tomorrow.word}.`;
+  return { today, tomorrow, l1, l2 };
+}
+
+/** Lyhyt varmuussana muualle (esim. tuntirivin lisätiedot). */
+function certaintyWord(level) {
+  return WORD[level] || '';
+}
+return { dayEss, whenText, nextRain, nextRainLine, todayWindow, tomorrowWindow, homeHeadline, tomorrowHero, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, certaintyWord };
+})();
+
+// ---- activity.js ----
+__m['activity'] = (() => {
+// activity.js: parhaat ajat ulkoiluun (kävely, lenkki, pyöräily). "Koodi laskee": jokaiselle tunnille lasketaan mukavuuspisteet
+// 0–100 sateesta, tuulesta, tuntuu kuin -lämpötilasta, liukkaudesta, pimeydestä, ukkosesta ja ilmanlaadusta, ja niistä valitaan
+// paras yhtenäinen 1–3 tunnin jakso. Sama syöte antaa aina saman tuloksen: ei satunnaisuutta, ei kelloa, ei DOMia eikä verkkoa.
+// Tunnit-sivun "Parhaat ajat", chat ja Geminin konteksti käyttävät samaa tulosta.
+//
+// Viralliset varoitukset (warnings.js) menevät aina omien arvioiden edelle: osuva varoitus näytetään ensin ja se laskee arviota.
+// Kynnysarvot ovat arvioita, joita viritetään käytön myötä; ne on koottu tähän yhteen paikkaan.
+
+const { nowPosition, wetSpans } = __m['blend'];
+const { slipperyHours } = __m['advice'];
+const { hourAir } = __m['airquality'];
+const { sunPosition } = __m['sun'];
+const { dayEss } = __m['headline'];
+const { fmtTemp, fmtNum, fmtMm, addDays, zonedToUtcMs, clamp, cap } = __m['util'];
+
+// ---------- Kynnysarvot ----------
+
+/** Lajit järjestyksessä, jossa ne näytetään. */
+const ACTIVITIES = ['kävely', 'lenkki', 'pyöräily'];
+
+/**
+ * Lajikohtaiset herkkyydet. Pisteet alkavat sadasta, ja jokainen tekijä vähentää niitä.
+ * feel: mukava "tuntuu kuin" -väli (°C); cold/heat: vähennys asteelta välin ulkopuolella.
+ * windOk/gustOk: keskituuli ja puuska (m/s), joihin asti tuuli ei haittaa; windPer/gustPer: vähennys m/s ylittäviltä osin.
+ * gustMax: puuska, jonka jälkeen tunti on huono (pyöräily on herkin: sivupuuska heilauttaa pyörää).
+ * rain/snow/sleet: sateen vähennyksen kerroin olomuodon mukaan. slip: vähennys liukkaustasoille 0–3 (advice.js).
+ * dark: vähennys pimeältä tunnilta. aqi: vähennys ilmanlaatuluokille 0–6 (airquality.js), pollen: siitepölytasoille 0–4.
+ */
+const PROFILE = {
+  kävely: {
+    key: 'walk', label: 'Kävely', to: 'kävelylle', icon: 'walk',
+    feel: [-8, 24], cold: 2, heat: 3,
+    windOk: 8, gustOk: 14, windPer: 3, gustPer: 2, gustMax: 22,
+    rain: 1, snow: 0.7, sleet: 1.3,
+    slip: [0, 3, 18, 40], dark: 8,
+    aqi: [0, 0, 0, 0, 5, 15, 30], pollen: [0, 0, 0, 4, 8],
+  },
+  // Juoksija tuottaa lämpöä: kylmä haittaa vähemmän, kuumuus enemmän. Huono ilma ja liukkaus haittaavat enemmän kuin kävelyssä.
+  lenkki: {
+    key: 'run', label: 'Lenkki', to: 'lenkille', icon: 'run',
+    feel: [-12, 18], cold: 1.5, heat: 5,
+    windOk: 7, gustOk: 13, windPer: 3, gustPer: 2, gustMax: 22,
+    rain: 0.8, snow: 0.8, sleet: 1.3,
+    slip: [0, 6, 28, 55], dark: 10,
+    aqi: [0, 0, 0, 8, 25, 45, 60], pollen: [0, 0, 0, 8, 15],
+  },
+  // Pyöräilijä kohtaa ajoviiman: tuuli, kylmä, sade, liukkaus ja pimeys haittaavat eniten.
+  pyöräily: {
+    key: 'bike', label: 'Pyöräily', to: 'pyöräilylle', icon: 'bike',
+    feel: [-4, 26], cold: 2.5, heat: 3,
+    windOk: 5, gustOk: 10, windPer: 4, gustPer: 3, gustMax: 15,
+    rain: 1.3, snow: 1.6, sleet: 1.8,
+    slip: [0, 10, 40, 70], dark: 15,
+    aqi: [0, 0, 0, 5, 15, 30, 45], pollen: [0, 0, 0, 5, 10],
+  },
+};
+
+/** Sade: vähennys millimetriä kohden (enintään capMm), ja todennäköisyydestä popFrom ylittävältä osalta enintään popPen. */
+const RAIN = { perMm: 22, capMm: 3, popFrom: 0.2, popPen: 25, dryMm: 0.1, snowShare: 0.6, sleetShare: 0.25 };
+/** Tuuli: puuska yli lajin gustMax-rajan vähentää lisäksi näin paljon (tunti muuttuu huonoksi). */
+const GUST_HARD = 50;
+/** Ääripakkanen ("tuntuu kuin" alle rajan): tunti on huono kaikille lajeille. */
+const EXTREME_COLD = { feel: -30, pen: 50 };
+/** Ukkonen: mallien osuus, joka ennustaa ukkosta, ja vähennys. Ukkosella ei ulkoilla. */
+const THUNDER = { share: 0.2, pen: 50, strong: 0.5, strongPen: 80 };
+/** Pimeys: auringon korkeus tunnin puolivälissä. Alle −6° (porvarillinen hämärä) on pimeää, −6…−0,8° hämärää (puolet vähennyksestä). */
+const DARK = { night: -6, day: -0.833 };
+/** Viralliset varoitukset: vähennys tunneilta, joille varoitus osuu (keltainen, oranssi, punainen). */
+const WARN_PEN = { Moderate: 30, Severe: 60, Extreme: 100 };
+/** Arviot: ikkunan pisteet vähintään good = hyvä, vähintään ok = kohtalainen, muuten huono. */
+const VERDICT = { good: 70, ok: 45 };
+/** Ikkuna: 1–3 tuntia. Pidempi ikkuna voittaa, jos sen pisteet ovat enintään lenBonus pistettä lisätuntia kohden heikommat
+ * (1–3 tunnin ikkuna on käytännöllisempi kuin yksittäinen huipputunti). */
+const WINDOW = { minLen: 1, maxLen: 3, lenBonus: 4, worstWeight: 0.7, altGap: 2 };
+/** Järkevät tunnit (alkutunti mukaan, lopputunti ei): tänään 6–22, huomenna 7–22. */
+const HOURS = { today: [6, 22], tomorrow: [7, 22], any: [6, 22] };
+/** Kuluvan tunnin minuutti, josta alkaen tämän päivän ikkuna alkaa vasta seuraavasta tunnista. */
+const LATE_MIN = 30;
+/** Tekijä "kattaa" tunnin, kun sen vähennys on vähintään tämä (käytetään "koko päivän" -sanamuotoon). */
+const COVER = { pen: 15, share: 0.8 };
+/** Syy mainitaan, kun tekijän keskimääräinen vähennys ikkunassa on vähintään tämä. Enintään max syytä. */
+const REASON = { pen: 5, max: 4 };
+
+// ---------- Viralliset varoitukset ----------
+
+const SEV_RANK = { Moderate: 1, Severe: 2, Extreme: 3 };
+const SEV_WORD = { Moderate: 'keltainen', Severe: 'oranssi', Extreme: 'punainen' };
+
+/** Mitkä varoitukset koskevat ulkoilua. Merivaroitukset, maastopalo ja tulvat eivät. Liikennesää koskee vain pyöräilijää. */
+const WARNING_KINDS = [
+  { kind: 'wind', re: /tuuli|myrsky/i, not: /merelle|meri/i },
+  { kind: 'thunder', re: /ukko/i },
+  { kind: 'heat', re: /helle|kuum/i },
+  { kind: 'cold', re: /pakka|kylm/i },
+  { kind: 'slippery', re: /jalankulku|liuk/i },
+  { kind: 'traffic', re: /liikennesää/i, only: ['pyöräily'] },
+];
+
+/** Lajia koskevat viralliset varoitukset (warnings.js:n rivit, joissa event, severity, onset, expires). */
+function relevantWarnings(list, activity) {
+  const out = [];
+  for (const w of Array.isArray(list) ? list : []) {
+    if (!w || !SEV_RANK[w.severity] || !Number.isFinite(w.expires)) continue;
+    const name = `${w.event || ''} ${w.headline || ''}`;
+    const k = WARNING_KINDS.find((x) => x.re.test(name) && !(x.not && x.not.test(name)) && (!x.only || x.only.includes(activity)));
+    if (k) out.push({ ...w, kind: k.kind });
+  }
+  return out;
+}
+
+// ---------- Apuja ----------
+
+const H = (iso) => +iso.slice(11, 13);
+const hourMs = (fc, i) => zonedToUtcMs(fc.hours[i].t, fc.tz);
+/** "klo 15–17": alkutunti ja viimeisen tunnin loppu (klo 23 alkava tunti päättyy klo 24). */
+function clockRange(fc, from, to) {
+  const a = H(fc.hours[from].t);
+  const b = H(fc.hours[to].t) + 1;
+  return `klo ${a}–${b}`;
+}
+const lcFirst = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+const mps = (v) => `${fmtNum(v)} m/s`;
+
+/** Lajin nimi tai avain (walk, run, bike, outside) profiiliksi. */
+function activityOf(x) {
+  if (PROFILE[x]) return x;
+  return { walk: 'kävely', outside: 'kävely', run: 'lenkki', bike: 'pyöräily' }[x] || null;
+}
+
+// ---------- Tuntipisteet ----------
+
+/**
+ * Jokaisen tunnin pisteet (0–100) ja vähennykset tekijöittäin. idxs: fc.hours-indeksit nousevassa järjestyksessä.
+ * opts: { air (airquality.js parseAir), warnings (relevantWarnings) }.
+ */
+function hourScores(fc, idxs, activity, { air = null, warnings = [] } = {}) {
+  const P = PROFILE[activity];
+  if (!idxs.length) return [];
+  const slip = new Map(slipperyHours(fc, idxs[0], idxs.at(-1)).map((s) => [s.i, s]));
+  return idxs.map((i) => {
+    const h = fc.hours[i];
+    const pen = { rain: 0, wind: 0, cold: 0, heat: 0, slip: 0, dark: 0, thunder: 0, aqi: 0, pollen: 0, warn: 0 };
+    const info = {};
+    // Sade: määrä ja todennäköisyys, olomuodon mukaan painotettuna
+    const kind = h.snowShare >= RAIN.snowShare ? 'snow' : h.snowShare >= RAIN.sleetShare ? 'sleet' : 'rain';
+    const pop = h.pop ?? 0;
+    const mul = kind === 'snow' ? P.snow : kind === 'sleet' ? P.sleet : P.rain;
+    if (h.precip >= 0.05 || pop > RAIN.popFrom) pen.rain = mul * (RAIN.perMm * Math.min(h.precip, RAIN.capMm) + (RAIN.popPen * Math.max(0, pop - RAIN.popFrom)) / (1 - RAIN.popFrom));
+    // Tuuli ja puuskat
+    const gust = Math.max(h.gust ?? 0, h.wind ?? 0);
+    pen.wind = P.windPer * Math.max(0, h.wind - P.windOk) + P.gustPer * Math.max(0, gust - P.gustOk) + (gust >= P.gustMax ? GUST_HARD : 0);
+    // Tuntuu kuin -lämpötila
+    if (h.feels < P.feel[0]) pen.cold = P.cold * (P.feel[0] - h.feels) + (h.feels <= EXTREME_COLD.feel ? EXTREME_COLD.pen : 0);
+    if (h.feels > P.feel[1]) pen.heat = P.heat * (h.feels - P.feel[1]);
+    // Liukkaus (advice.js)
+    const sl = slip.get(i);
+    if (sl) pen.slip = P.slip[sl.level] ?? 0;
+    // Pimeys tunnin puolivälissä
+    const alt = sunPosition(hourMs(fc, i) + 1800000, fc.lat, fc.lon).altitudeDeg;
+    const dark = alt < DARK.night ? 1 : alt < DARK.day ? 0.5 : 0;
+    pen.dark = P.dark * dark;
+    // Ukkonen
+    const th = h.thunderShare ?? 0;
+    if (th >= THUNDER.strong) pen.thunder = THUNDER.strongPen;
+    else if (th >= THUNDER.share) pen.thunder = THUNDER.pen;
+    // Ilmanlaatu ja siitepöly (airquality.js), jos saatavilla
+    const a = air ? hourAir(fc, air, i) : null;
+    const aqiLevel = a?.aqiInfo?.level ?? 0;
+    pen.aqi = P.aqi[Math.min(6, aqiLevel)] ?? 0;
+    const pol = a?.pollen?.length ? a.pollen.reduce((m, p) => (p.level > m.level ? p : m), { level: 0 }) : { level: 0 };
+    pen.pollen = P.pollen[Math.min(4, pol.level)] ?? 0;
+    // Viralliset varoitukset
+    const t0 = hourMs(fc, i);
+    const ws = warnings.filter((w) => (w.onset || 0) < t0 + 3600000 && w.expires > t0);
+    const wTop = ws.reduce((m, w) => (!m || SEV_RANK[w.severity] > SEV_RANK[m.severity] ? w : m), null);
+    if (wTop) pen.warn = WARN_PEN[wTop.severity];
+    Object.assign(info, { kind, precip: h.precip, pop, wind: h.wind, gust, temp: h.temp, feels: h.feels, slip: sl || null, dark, thunder: th, aqiLevel, aqiWord: a?.aqiInfo?.word || '', pollen: pol.level ? pol : null, warn: wTop });
+    const total = Object.values(pen).reduce((s, v) => s + v, 0);
+    // raw voi olla negatiivinen: huonoistakin tunneista valitaan vähiten huono (esim. varoituksen ulkopuolelta)
+    return { i, t: h.t, hour: H(h.t), score: clamp(100 - total, 0, 100), raw: 100 - total, pen, info };
+  });
+}
+
+/** Pisteet arvioksi. */
+const verdictOf = (score) => (score >= VERDICT.good ? 'hyvä' : score >= VERDICT.ok ? 'kohtalainen' : 'huono');
+
+/** Ikkunan pisteet: painotettu huonoimman tunnin ja keskiarvon yhdistelmä (yksi huono tunti pilaa ikkunan). */
+function windowScore(rows) {
+  const min = Math.min(...rows.map((r) => r.raw));
+  const avg = rows.reduce((s, r) => s + r.raw, 0) / rows.length;
+  return WINDOW.worstWeight * min + (1 - WINDOW.worstWeight) * avg;
+}
+
+/** Peräkkäiset tunnit: indeksi ja kellonaika kasvavat yhdellä (kesäajan hyppy tai puuttuva tunti katkaisee jakson). */
+const adjacent = (a, b) => b.i === a.i + 1 && b.hour === (a.hour + 1) % 24;
+
+/**
+ * Paras yhtenäinen 1–3 tunnin ikkuna. Tasapelissä aikaisempi ja sitten pidempi. Palauttaa { a, b (rows-indeksit), score } tai null.
+ * skip(a, b): ikkunat, joita ei saa valita (vaihtoehtoisen ikkunan haku).
+ */
+function bestWindow(rows, skip = null) {
+  let best = null;
+  for (let a = 0; a < rows.length; a++) {
+    for (let len = WINDOW.maxLen; len >= WINDOW.minLen; len--) {
+      const b = a + len - 1;
+      if (b >= rows.length) continue;
+      let ok = true;
+      for (let k = a; k < b; k++) if (!adjacent(rows[k], rows[k + 1])) ok = false;
+      if (!ok || (skip && skip(a, b))) continue;
+      const score = windowScore(rows.slice(a, b + 1));
+      const sel = score + WINDOW.lenBonus * (len - 1);
+      if (!best || sel > best.sel + 1e-9) best = { a, b, score, sel };
+    }
+  }
+  return best;
+}
+
+// ---------- Tarkasteluväli ----------
+
+/**
+ * Tunnit, joista paras aika etsitään. day 'today': nykyhetkestä klo 22:een (kuluvan tunnin loppupuolella seuraavasta tunnista);
+ * jos tänään ei ole enää tunteja, siirrytään huomiseen (rolled). day 'tomorrow': huomenna klo 7–22.
+ * range { from, to, label }: chatin oma aikaväli (fc.hours-indeksit), josta käytetään järkevät tunnit (6–22) tai kaikki, jos niitä ei ole.
+ */
+function horizon(fc, nowMs, { day = 'today', range = null } = {}) {
+  const { idx, local } = nowPosition(fc, nowMs);
+  const last = fc.hours.length - 1;
+  const pick = (date, [lo, hi], start = 0) => {
+    const out = [];
+    for (let i = start; i <= last; i++) {
+      const t = fc.hours[i].t;
+      if (t.slice(0, 10) > date) break;
+      if (t.slice(0, 10) === date && H(t) >= lo && H(t) < hi) out.push(i);
+    }
+    return out;
+  };
+  if (range) {
+    const all = [];
+    for (let i = Math.max(0, range.from); i <= Math.min(last, range.to); i++) all.push(i);
+    const sensible = all.filter((i) => H(fc.hours[i].t) >= HOURS.any[0] && H(fc.hours[i].t) < HOURS.any[1]);
+    const idxs = sensible.length ? sensible : all;
+    const date = idxs.length ? fc.hours[idxs[0]].t.slice(0, 10) : local.date;
+    // "koko päivän" vain, kun väli on päivän mittainen; tämän päivän iltapäivästä alkaen "koko loppupäivän"
+    const h0 = idxs.length ? H(fc.hours[idxs[0]].t) : 0;
+    const toEvening = idxs.length >= 4 && H(fc.hours[idxs.at(-1)].t) >= HOURS.any[1] - 1;
+    const span = date === local.date && toEvening && h0 >= 9 ? 'koko loppupäivän' : idxs.length >= 12 ? 'koko päivän' : 'koko ajan';
+    return { idxs, date, today: local.date, day: 'range', label: range.label || '', rolled: false, span };
+  }
+  if (day === 'today') {
+    const start = local.minute >= LATE_MIN ? idx + 1 : idx;
+    const idxs = pick(local.date, HOURS.today, start);
+    if (idxs.length) return { idxs, date: local.date, today: local.date, day: 'today', label: 'tänään', rolled: false, span: local.hour < 9 ? 'koko päivän' : 'koko loppupäivän' };
+  }
+  const date = addDays(local.date, 1);
+  return { idxs: pick(date, HOURS.tomorrow, idx), date, today: local.date, day: 'tomorrow', label: 'huomenna', rolled: day === 'today', span: 'koko päivän' };
+}
+
+// ---------- Tekstit ----------
+
+const RAIN_NOUN = { rain: 'sade', snow: 'lumisade', sleet: 'räntäsade' };
+
+function stats(rows) {
+  const s = { n: rows.length, precip: 0, snowW: 0, pop: 0, wind: 0, gust: 0, gustMin: Infinity, iGust: 0, tmin: Infinity, tmax: -Infinity, tsum: 0, fmin: Infinity, fmax: -Infinity, fsum: 0, dark: 0, slip: null, thunder: 0, aqi: null, pollen: null };
+  rows.forEach((r, k) => {
+    const x = r.info;
+    s.precip += x.precip;
+    s.snowW += x.precip * (x.kind === 'snow' ? 1 : x.kind === 'sleet' ? 0.5 : 0);
+    s.pop = Math.max(s.pop, x.pop);
+    s.wind = Math.max(s.wind, x.wind);
+    if (x.gust > s.gust) [s.gust, s.iGust] = [x.gust, k];
+    s.gustMin = Math.min(s.gustMin, x.gust);
+    s.tmin = Math.min(s.tmin, x.temp);
+    s.tmax = Math.max(s.tmax, x.temp);
+    s.tsum += x.temp;
+    s.fmin = Math.min(s.fmin, x.feels);
+    s.fmax = Math.max(s.fmax, x.feels);
+    s.fsum += x.feels;
+    s.dark += x.dark > 0 ? 1 : 0;
+    if (x.slip && (!s.slip || x.slip.level > s.slip.level)) s.slip = x.slip;
+    s.thunder = Math.max(s.thunder, x.thunder);
+    if (x.aqiLevel && (!s.aqi || x.aqiLevel > s.aqi.level)) s.aqi = { level: x.aqiLevel, word: x.aqiWord };
+    if (x.pollen && (!s.pollen || x.pollen.level > s.pollen.level)) s.pollen = x.pollen;
+  });
+  s.tavg = s.tsum / Math.max(1, s.n);
+  s.favg = s.fsum / Math.max(1, s.n);
+  s.kind = s.precip > 0 ? (s.snowW / s.precip >= 0.6 ? 'snow' : s.snowW / s.precip >= 0.25 ? 'sleet' : 'rain') : 'rain';
+  return s;
+}
+
+const avgPen = (rows, k) => rows.reduce((s, r) => s + r.pen[k], 0) / Math.max(1, rows.length);
+
+/** "+12°" tai "+12° (tuntuu +9°)"; pakkasella "pakkasta −8° (tuntuu −14°)". */
+function tempText(s) {
+  const t = s.tmin < 0 ? s.tmin : Math.round(s.tavg);
+  const f = s.tmin < 0 ? s.fmin : Math.round(s.favg);
+  const feel = Math.abs(f - t) >= 2 ? ` (tuntuu ${fmtTemp(f)})` : '';
+  return s.tmin < 0 ? `pakkasta ${fmtTemp(t)}${feel}` : `${fmtTemp(t)}${feel}`;
+}
+
+const pollenText = (p) => `${p.gen} siitepölyä ${p.level >= 4 ? 'erittäin runsaasti' : 'runsaasti'}`;
+
+/** Ikkunan syyt: ensin haittaavat tekijät suurimmasta alkaen, sitten hyvät puolet. Lyhyitä, pieniä alkukirjaimia. */
+function reasonsFor(P, win, all) {
+  const s = stats(win);
+  const A = stats(all);
+  const neg = [];
+  const add = (k, text) => {
+    const p = avgPen(win, k);
+    if (p >= REASON.pen && text) neg.push({ p, text });
+  };
+  add('thunder', 'ukkosen mahdollisuus');
+  add('rain', s.kind === 'snow' ? (s.precip >= 0.3 ? 'lumisadetta' : 'lumikuurojen mahdollisuus') : s.kind === 'sleet' ? 'räntää' : s.precip >= 0.3 ? `sadetta ${fmtMm(s.precip)}` : 'sadekuurojen mahdollisuus');
+  add('wind', s.gust >= P.gustOk ? `tuulista, puuskat ${mps(s.gust)}` : `tuulta ${mps(s.wind)}`);
+  add('cold', s.tmin < 0 ? tempText(s) : `kylmää, tuntuu ${fmtTemp(Math.round(s.fmin))}`);
+  add('heat', `${s.tmax >= 27 ? 'helle' : 'lämmintä'} ${fmtTemp(Math.round(s.tmax))}${Math.round(s.fmax) !== Math.round(s.tmax) ? ` (tuntuu ${fmtTemp(Math.round(s.fmax))})` : ''}`);
+  add('slip', s.slip ? `${s.slip.level >= 3 ? 'erittäin liukasta' : s.slip.level === 2 ? 'liukasta' : 'kuuraa'} (${s.slip.why})` : '');
+  add('dark', s.dark >= s.n ? 'pimeää' : 'osin pimeää');
+  add('aqi', s.aqi ? `ilmanlaatu ${s.aqi.word}` : '');
+  add('pollen', s.pollen ? pollenText(s.pollen) : '');
+  neg.sort((x, y) => (y.text === 'ukkosen mahdollisuus') - (x.text === 'ukkosen mahdollisuus') || y.p - x.p); // ukkonen aina ensin
+  const pos = [];
+  if (avgPen(win, 'rain') < 2 && s.precip < RAIN.dryMm) pos.push('kuivaa');
+  else if (avgPen(win, 'rain') < REASON.pen && s.precip < 0.3) pos.push('enimmäkseen kuivaa');
+  if (!neg.some((n) => /pakkasta|kylmää|helle|lämmintä/.test(n.text))) pos.push(tempText(s));
+  if (avgPen(win, 'wind') < REASON.pen) {
+    const peak = all.reduce((m, r) => (r.info.gust > m.info.gust ? r : m), all[0]);
+    if (A.gust >= P.gustOk && A.gust - s.gust >= 4) pos.push(peak.i < win[0].i ? 'tuuli heikkenee' : 'ennen tuulen voimistumista');
+    else if (s.wind < 3.5) pos.push('heikkotuulista');
+  }
+  if (!s.dark && A.dark) pos.push('valoisaa');
+  return [...neg.map((n) => n.text), ...pos].slice(0, REASON.max);
+}
+
+/** Sade, joka alkaa enintään näin monta tuntia ikkunan jälkeen, mainitaan varauksena. */
+const CAVEAT_AHEAD_H = 3;
+
+/**
+ * Varaukset: ikkunan jälkeen alkava sade, jonka alkamisajasta mallit ovat eri mieltä (wetSpans: startLo…startHi),
+ * tai sade heti ikkunan perään. Ikkunaan osuvasta sateesta kerrotaan, jos sen ajoitus on epävarma.
+ */
+function caveatsFor(fc, from, to) {
+  const last = fc.hours.length - 1;
+  const out = [];
+  for (const sp of wetSpans(fc, Math.max(0, from - 3), Math.min(last, to + CAVEAT_AHEAD_H + 1))) {
+    const noun = RAIN_NOUN[sp.kind];
+    const soon = sp.start > to && sp.start - to <= CAVEAT_AHEAD_H;
+    if (soon && sp.startLo < sp.startHi) out.push(`${noun} voi alkaa jo klo ${H(fc.hours[clamp(sp.startLo, from, sp.start)].t)} mallista riippuen`);
+    else if (sp.start === to + 1) out.push(`${noun} alkaa heti perään, noin klo ${H(fc.hours[sp.start].t)}`);
+    else if (sp.start <= to && sp.end >= from && sp.timingUncertain) out.push(`${noun}n ajoitus on epävarma: mallit ovat eri mieltä`);
+  }
+  return [...new Set(out)].slice(0, 2);
+}
+
+/** Miksi hyvää ikkunaa ei ole: tarkasteluvälin hallitseva tekijä. */
+function blockerText(P, rows, hz) {
+  const A = stats(rows);
+  const span = hz.span;
+  // Varoitus ja ukkonen ovat turvallisuusasioita: ne mainitaan ensin, vaikka sade vähentäisi pisteitä enemmän
+  const first = ['warn', 'thunder'].find((k) => avgPen(rows, k) >= COVER.pen);
+  const keys = ['wind', 'rain', 'slip', 'cold', 'heat', 'aqi', 'dark', 'pollen'];
+  const top = first ? { k: first } : keys.map((k) => ({ k, p: avgPen(rows, k) })).reduce((m, x) => (x.p > m.p + 1e-9 ? x : m), { k: null, p: 0 });
+  if (!top.k) return '';
+  const cover = rows.filter((r) => r.pen[top.k] >= COVER.pen).length / rows.length >= COVER.share;
+  const sp = cover ? ` ${span}` : '';
+  switch (top.k) {
+    case 'warn': {
+      const w = rows.map((r) => r.info.warn).find(Boolean);
+      return `${lcFirst(w.event || 'säävaroitus')} voimassa`;
+    }
+    case 'thunder':
+      return `ukkosen mahdollisuus${sp}`;
+    case 'wind':
+      if (A.gustMin >= P.gustOk && cover) return `puuskat yli ${fmtNum(Math.floor(A.gustMin))} m/s${sp}`;
+      return A.gust >= P.gustOk ? `puuskat jopa ${mps(A.gust)}` : `tuulta jopa ${mps(A.wind)}`;
+    case 'rain':
+      return cover ? `${A.kind === 'snow' ? 'lumisadetta' : A.kind === 'sleet' ? 'räntää' : 'sadetta'}${sp}` : A.kind === 'snow' ? 'lumikuuroja' : 'sadekuuroja';
+    case 'slip':
+      return `liukasta${sp}`;
+    case 'cold':
+      return A.tmin < 0 ? `pakkasta jopa ${fmtTemp(Math.round(A.tmin))} (tuntuu ${fmtTemp(Math.round(A.fmin))})` : `kylmää, tuntuu jopa ${fmtTemp(Math.round(A.fmin))}`;
+    case 'heat':
+      return A.tmax >= 27 ? `helle jopa ${fmtTemp(Math.round(A.tmax))}` : `kuumaa, tuntuu jopa ${fmtTemp(Math.round(A.fmax))}`;
+    case 'aqi':
+      return `ilmanlaatu ${A.aqi?.word || 'huono'}${sp}`;
+    case 'dark':
+      return `pimeää${sp}`;
+    default:
+      return A.pollen ? pollenText(A.pollen) : '';
+  }
+}
+
+/** Varoitus, joka osuu tarkasteluväliin (vakavin; ikkunaan osuva ensin). */
+function warningFor(fc, rows, from, to, span) {
+  let best = null;
+  for (const r of rows) {
+    const w = r.info.warn;
+    if (!w) continue;
+    const inWindow = r.i >= from && r.i <= to;
+    const rank = SEV_RANK[w.severity] * 2 + (inWindow ? 1 : 0);
+    if (!best || rank > best.rank) best = { w, rank };
+  }
+  if (!best) return null;
+  const w = best.w;
+  const hit = rows.filter((r) => r.info.warn === w);
+  const inWindow = hit.some((r) => r.i >= from && r.i <= to);
+  const whole = hit.length === rows.length;
+  const when = whole ? span : clockRange(fc, hit[0].i, hit.at(-1).i);
+  const color = SEV_WORD[w.severity];
+  return { title: w.event || 'Säävaroitus', kind: w.kind, severity: w.severity, color, level: SEV_RANK[w.severity], when, inWindow, text: `${w.event || 'Säävaroitus'} (${color}) ${when}` };
+}
+
+const DOWN = { hyvä: 'kohtalainen', kohtalainen: 'huono', huono: 'huono' };
+
+/**
+ * Suositus yhdelle lajille. opts: { day: 'today'|'tomorrow', range: { from, to, label }, air, warnings (kaikki paikan varoitukset),
+ * to: lajin nimi allatiivissa (oletus profiilista), dayWord: true = "tänään" näkyy otsikossa }.
+ * Palauttaa { activity, key, label, verdict, score, day, date, rolled, from, to, fromT, toT, time, headline, reasons, caveats, warning, alt, note, hours }.
+ * from/to: fc.hours-indeksit (to mukaan lukien); fromT/toT: paikallinen alku- ja loppuhetki.
+ */
+function recommend(fc, nowMs, opts = {}) {
+  const activity = activityOf(opts.activity) || 'kävely';
+  const P = PROFILE[activity];
+  const to = opts.to || P.to;
+  const hz = horizon(fc, nowMs, { day: opts.day || 'today', range: opts.range || null });
+  const base = { activity, key: P.key, label: P.label, day: hz.day === 'range' ? 'range' : hz.day, date: hz.date, rolled: hz.rolled };
+  const dayLabel = hz.day === 'range' ? hz.label : hz.date === hz.today ? 'tänään' : dayEss(hz.date, hz.today);
+  if (!hz.idxs.length) {
+    return { ...base, verdict: 'huono', score: 0, from: -1, to: -1, fromT: null, toT: null, time: '', headline: `Ennuste ei kata aikaa ${dayLabel}.`, reasons: [], caveats: [], warning: null, alt: null, note: '', hours: [] };
+  }
+  const warnings = relevantWarnings(opts.warnings, activity);
+  const rows = hourScores(fc, hz.idxs, activity, { air: opts.air || null, warnings });
+  const w = bestWindow(rows);
+  const win = rows.slice(w.a, w.b + 1);
+  const from = win[0].i;
+  const last = win.at(-1).i;
+  const score = clamp(Math.round(w.score), 0, 100);
+  let verdict = verdictOf(score);
+  const warning = warningFor(fc, rows, from, last, hz.span);
+  if (warning?.inWindow) verdict = warning.level >= 2 ? 'huono' : DOWN[verdict];
+  const time = clockRange(fc, from, last);
+  const prefix = hz.day === 'range' ? (hz.label ? `${hz.label} ` : '') : hz.date === hz.today ? (opts.dayWord ? 'tänään ' : '') : `${dayEss(hz.date, hz.today)} `;
+  let headline;
+  let note = '';
+  if (verdict === 'hyvä') headline = `Paras aika ${to} ${prefix}${time}.`;
+  else if (verdict === 'kohtalainen') headline = `Paras aika ${to} ${prefix}${time}, keli kohtalainen.`;
+  else {
+    const why = warning?.inWindow && warning.level >= 2 ? `${lcFirst(warning.title)} voimassa` : blockerText(P, rows, hz);
+    headline = `${cap(dayLabel || 'tänään')} ei hyvää ikkunaa ${to}${why ? `: ${why}` : ''}.`;
+    note = `Vähiten huono hetki ${time}.`;
+  }
+  // Toinen hyvä ikkuna vähintään altGap tunnin päässä parhaasta
+  let alt = null;
+  if (verdict === 'hyvä') {
+    const w2 = bestWindow(rows, (a, b) => b >= w.a - WINDOW.altGap && a <= w.b + WINDOW.altGap);
+    const w2rows = w2 ? rows.slice(w2.a, w2.b + 1) : [];
+    // Pimeä vaihtoehto valoisan parhaan ajan rinnalla ei ole "yhtä hyvä", vaikka pisteet riittäisivät
+    const darker = w2rows.some((r) => r.info.dark) && !win.some((r) => r.info.dark);
+    if (w2 && verdictOf(w2.score) === 'hyvä' && !darker && !w2rows.some((r) => r.info.warn)) alt = { from: rows[w2.a].i, to: rows[w2.b].i, time: clockRange(fc, rows[w2.a].i, rows[w2.b].i), score: clamp(Math.round(w2.score), 0, 100) };
+  }
+  const endT = fc.hours[last + 1]?.t ?? `${fc.hours[last].t.slice(0, 11)}${String(H(fc.hours[last].t) + 1).padStart(2, '0')}:00`;
+  return {
+    ...base,
+    verdict,
+    score,
+    from,
+    to: last,
+    fromT: fc.hours[from].t,
+    toT: endT,
+    time,
+    headline,
+    reasons: reasonsFor(P, win, rows),
+    caveats: caveatsFor(fc, from, last),
+    warning,
+    alt,
+    note,
+    hours: rows.map((r) => ({ i: r.i, t: r.t, score: Math.round(r.score) })),
+  };
+}
+
+/** Kaikkien lajien suositukset samalle päivälle (Tunnit-sivun "Parhaat ajat" ja Geminin konteksti). */
+function bestTimes(fc, nowMs, { day = 'today', air = null, warnings = [] } = {}) {
+  const recs = ACTIVITIES.map((activity) => recommend(fc, nowMs, { activity, day, air, warnings }));
+  const r0 = recs[0];
+  return { day: r0.day, date: r0.date, rolled: r0.rolled, recs };
+}
+
+/** Tiivis muoto tekoälyn kontekstiin: { kävely: 'hyvä klo 15–17: kuivaa, +12°', … }. */
+function compactTimes(bt) {
+  return Object.fromEntries(
+    bt.recs.map((r) => {
+      const parts = [`${r.verdict}${r.time ? ` ${r.time}` : ''}`, r.reasons.join(', ')];
+      if (r.warning) parts.push(`varoitus: ${r.warning.text}`);
+      if (r.caveats.length) parts.push(r.caveats.join('; '));
+      if (r.verdict === 'huono') parts.unshift(r.headline);
+      return [r.activity, parts.filter(Boolean).join(' · ')];
+    }),
+  );
+}
+return { ACTIVITIES, PROFILE, RAIN, GUST_HARD, EXTREME_COLD, THUNDER, DARK, WARN_PEN, VERDICT, WINDOW, HOURS, LATE_MIN, COVER, REASON, WARNING_KINDS, relevantWarnings, clockRange, activityOf, hourScores, verdictOf, bestWindow, horizon, CAVEAT_AHEAD_H, recommend, bestTimes, compactTimes };
+})();
+
 // ---- ai.js ----
 __m['ai'] = (() => {
 // ai.js: Gemini-kutsut suoraan selaimesta omalla avaimella (avain pysyy vain tämän laitteen selaimessa).
@@ -2960,6 +5226,8 @@ __m['ai'] = (() => {
 const { store, defaultFetch, weekday, localNow } = __m['util'];
 const { nowPosition, snapshot, modelRows, modelDaily, SYMBOLS } = __m['blend'];
 const { hourAir, airWindow, POLLEN } = __m['airquality'];
+const { accuracyInfo } = __m['validation'];
+const { bestTimes, compactTimes } = __m['activity'];
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_MODEL = 'gemini-flash-latest';
@@ -3114,7 +5382,7 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
  * Tiivis, koneluettava kuvaus ennusteesta tekoälylle. Kun results annetaan, mukaan tulevat myös
  * yksittäisten mallien omat luvut (nyt ja seuraavat päivät), jotta tekoäly voi kertoa, mitä mikin malli sanoo.
  */
-function compactForecast(fc, nowMs, { hours = 48, results = null, air = null } = {}) {
+function compactForecast(fc, nowMs, { hours = 48, results = null, air = null, warnings = [], accuracy = null } = {}) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
   const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
   const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(d.wind), SYMBOLS[d.sym]]);
@@ -3133,6 +5401,16 @@ function compactForecast(fc, nowMs, { hours = 48, results = null, air = null } =
   };
   const ilma = airContext(fc, idx, hours, air);
   if (ilma) out.ilma = ilma;
+  const osuvuus = accuracyContext(accuracy);
+  if (osuvuus) out.mitattu_osuvuus = osuvuus;
+  // Parhaat ajat ulkoiluun (activity.js): samat ikkunat kuin Tunnit-sivulla, jotta Gemini ei laske omiaan
+  const today = bestTimes(fc, nowMs, { day: 'today', air, warnings });
+  const tomorrow = bestTimes(fc, nowMs, { day: 'tomorrow', air, warnings });
+  out.parhaat_ajat = {
+    selite: 'Sovelluksen laskemat parhaat 1–3 tunnin ajat (klo 6–22): arvio hyvä/kohtalainen/huono, aika, syyt ja varaukset. Käytä näitä, kun kysytään ulkoilun, lenkin, kävelyn tai pyöräilyn ajankohtaa.',
+    ...(today.day === 'today' ? { tanaan: compactTimes(today) } : {}), // klo 22 jälkeen tälle päivälle ei ole enää aikaa
+    huomenna: compactTimes(tomorrow),
+  };
   if (results?.length) {
     const blendNow = snapshot(fc, idx, frac).temp;
     out.mallit_nyt = modelRows(results, fc, idx, frac, blendNow).map((r) =>
@@ -3172,6 +5450,33 @@ function airContext(fc, idx, hours, air) {
   };
 }
 
+/**
+ * Mitattu osuvuus (validation.js) tekoälylle: samat luvut ja lauseet kuin Varmuus-sivulla. Koskee koko Suomea (kymmenen sääasemaa),
+ * ei juuri tätä paikkaa. null, jos tiivistelmää ei ole.
+ */
+function accuracyContext(acc) {
+  let a = null;
+  try {
+    a = accuracyInfo(acc);
+  } catch {
+    return null;
+  }
+  if (!a) return null;
+  if (a.state !== 'ready') return { tila: 'mittaus käynnissä, tuloksia ei vielä ole', kuvaus: a.text };
+  const r = (x) => (x == null ? null : Math.round(x * 10) / 10);
+  const tenth = (x) => (x == null ? null : `${Math.round(x * 10)}/10`);
+  return {
+    kuvaus: 'SääÄlyn yhdistelmäennusteen mitattu osuvuus Suomen sääasemilla: ennuste tallennettiin ennen kuin sää toteutui ja sitä verrattiin Ilmatieteen laitoksen havaintoihin. Koskee koko Suomea, ei vain tätä paikkaa.',
+    jakso_paivaa: a.data.days,
+    lampotila_keskiero_C_0_24h: r(a.data.near),
+    lampotila_keskiero_C_huominen: r(a.data.tomorrow),
+    sateisista_tunneista_ennustettiin: tenth(a.data.pod),
+    ennustetuista_sadetunneista_satoi: tenth(a.data.precision),
+    paras_yksittainen_malli: a.data.best ? { malli: a.data.best.name, lampotila_keskiero_C: r(a.data.best.mae), yhdistelma_samoilla_tunneilla_C: r(a.data.best.blendMae) } : null,
+    tiivistelma: a.lines.join(' '),
+  };
+}
+
 function placeLabel(place) {
   const lower = (x) => String(x ?? '').toLocaleLowerCase('fi-FI');
   return [place.name, place.region && lower(place.region) !== lower(place.name) ? place.region : ''].filter(Boolean).join(', ');
@@ -3184,6 +5489,7 @@ const RULES_GROUNDED = [
   '3. Jokaisen mainitsemasi luvun pitää löytyä datasta tai olla siitä suoraan laskettu (summa, ero, pienin tai suurin arvo). Kun kerrot, mitä yksittäinen malli ennustaa, käytä kenttiä mallit_nyt ja mallit_paivittain ja mainitse mallin nimi.',
   '4. Jos kysymykseen ei voi vastata datalla (aihe ei ole sää, ajankohta on ennusteen ulkopuolella tai paikka puuttuu), sano se lyhyesti ja kerro, mihin datalla voi vastata. Älä arvaa.',
   '5. Käytännön vinkit (pukeutuminen, liukkaus, ulkoilu) saat antaa vain, kun ne perustuvat datan lukuihin. Kerro luvut, joihin vinkki perustuu.',
+  '6. Kenttä mitattu_osuvuus kertoo, kuinka hyvin ennusteet ovat aiemmin osuneet Suomen sääasemilla. Kun kysytään ennusteen luotettavuutta, käytä sitä mallien yksimielisyyden lisäksi. Älä esitä varmuutta prosentteina äläkä laske siitä uusia lukuja. Jos kenttää ei ole, osuvuutta ei ole mitattu.',
 ];
 
 const RULES_FREE = [
@@ -3191,9 +5497,10 @@ const RULES_FREE = [
   '1. Sääluvut (lämpötila, sade, tuuli, ajat) tulevat vain alla olevasta SÄÄDATASTA. Data on usean säämallin (ECMWF, ICON, MET Norway ym.) koodilla laskettu yhdistelmä. Älä keksi lukuja, aikoja tai paikkoja, joita datassa ei ole.',
   '2. Yleistietoa saat käyttää ilmiöiden selittämiseen ja käytännön neuvoihin. Erota selvästi, mikä tulee datasta ja mikä on yleistietoa.',
   '3. Jos data ei riitä vastaukseen, sano se.',
+  '4. Ennusteen luotettavuudesta kerro kentän mitattu_osuvuus luvut, jos se on datassa. Älä esitä varmuutta prosentteina.',
 ];
 
-function systemPrompt({ place, fc, nowMs, results = null, air = null, mode = 'grounded' }) {
+function systemPrompt({ place, fc, nowMs, results = null, air = null, warnings = [], accuracy = null, mode = 'grounded' }) {
   const ln = localNow(nowMs, fc.tz);
   const rules = mode === 'free' ? RULES_FREE : RULES_GROUNDED;
   return [
@@ -3206,7 +5513,7 @@ function systemPrompt({ place, fc, nowMs, results = null, air = null, mode = 'gr
     'Jos käyttäjä kysyy muun paikkakunnan kuin nykyisen paikan säästä, hae data get_forecast-työkalulla.',
     '',
     'SÄÄDATA (JSON):',
-    JSON.stringify(compactForecast(fc, nowMs, { results, air })),
+    JSON.stringify(compactForecast(fc, nowMs, { results, air, warnings, accuracy })),
   ].join('\n');
 }
 
@@ -3229,7 +5536,7 @@ const TOOLS = [
 // ---------- Selitys ja chat ----------
 
 /** Selittää sään valitulle ajankohdalle. selection: { type:'now'|'hour'|'day', label } */
-async function explain({ fc, place, nowMs, selection, results = null, air = null, mode = 'grounded', fetchFn = defaultFetch, signal }) {
+async function explain({ fc, place, nowMs, selection, results = null, air = null, warnings = [], accuracy = null, mode = 'grounded', fetchFn = defaultFetch, signal }) {
   const key = aiSettings.key();
   const target =
     selection.type === 'now'
@@ -3238,7 +5545,7 @@ async function explain({ fc, place, nowMs, selection, results = null, air = null
         ? `tunti ${selection.label}`
         : `päivä ${selection.label}`;
   const ask = `Selitä sää ajankohdalle: ${target}. Kerro, mitä on tulossa ja mikä sen todennäköisesti aiheuttaa, jos data antaa siihen aihetta. Lopuksi yksi käytännön vinkki. Enintään 90 sanaa.`;
-  const system = systemPrompt({ place, fc, nowMs, results, air, mode: mode === 'free' ? 'free' : 'grounded' });
+  const system = systemPrompt({ place, fc, nowMs, results, air, warnings, accuracy, mode: mode === 'free' ? 'free' : 'grounded' });
   return withModelHeal(
     async (model) => textOf(await generate({ key, model, system, contents: [{ role: 'user', parts: [{ text: ask }] }], temperature: 0.4, fetchFn, signal })),
     { key, fetchFn },
@@ -3249,9 +5556,9 @@ async function explain({ fc, place, nowMs, selection, results = null, air = null
  * Keskustelu. history: [{role:'user'|'assistant', text}], viimeinen on käyttäjän.
  * runTool(name, args) palauttaa tavallisen objektin (esim. paikan ennuste).
  */
-async function chat({ fc, place, nowMs, history, results = null, air = null, mode = 'grounded', runTool, fetchFn = defaultFetch, signal, maxSteps = 4 }) {
+async function chat({ fc, place, nowMs, history, results = null, air = null, warnings = [], accuracy = null, mode = 'grounded', runTool, fetchFn = defaultFetch, signal, maxSteps = 4 }) {
   const key = aiSettings.key();
-  const system = systemPrompt({ place, fc, nowMs, results, air, mode: mode === 'free' ? 'free' : 'grounded' });
+  const system = systemPrompt({ place, fc, nowMs, results, air, warnings, accuracy, mode: mode === 'free' ? 'free' : 'grounded' });
   const contents = history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] }));
   let tools = runTool ? TOOLS : undefined;
 
@@ -3712,6 +6019,9 @@ const STOP = new Set(
   ).split(' '),
 );
 
+// Lähteä-verbi: taivutusmuodot näyttävät ääkkösettä Lahden taivutuksilta (lähteä ~ Lahtea, lähden ~ Lahden)
+for (const w of 'lähteä lähden lähdet lähtee lähdemme lähdette lähtevät lähdetään lähtisin lähtisi lähtisikö lähteekö lähdetkö lähdemmekö lähdetäänkö lähtö lähtöä lähdössä'.split(' ')) STOP.add(w);
+
 for (const w of 'will would could can should does did are was were its the and for how what when where this that with you your please need needs going get gets feel feels like outside inside'.split(' ')) STOP.add(w);
 
 const isLexical = (w) => INTENT_RES.some(([, re]) => re.test(w)) || TIME_LEX.test(w) || STOP.has(w);
@@ -4102,453 +6412,6 @@ function twoDays(N) {
 return { tokenize, parseWhen, placeQueries, placeCandidates, detectIntents, parseQuestion };
 })();
 
-// ---- advice.js ----
-__m['advice'] = (() => {
-// advice.js: neuvot ja huomiot yhdestä paikasta. Kaikki on koodilla laskettua ("koodi laskee, tekoäly selittää").
-// Samaa logiikkaa käyttävät etusivun vastauskaista, chat ja myöhemmin Androidin widget ja ilmoitukset, joten
-// funktiot ovat puhtaita (ei DOMia, ei verkkoa) ja kynnysarvot on koottu tähän yhteen paikkaan: ne ovat arvioita,
-// joita viritetään käytön myötä.
-//
-// Nimeämisohje: koodin tuottamat arviot ovat "SääÄlyn arvio" tai "SääÄlyn huomio". Sana "varoitus" ja Ilmatieteen
-// laitoksen keltainen/oranssi/punainen kuuluvat vain viranomaisen varoituksille.
-
-const { nowPosition, wetSpans, windowPopPm, wQuantile, spanLabel, hh, endHour } = __m['blend'];
-const { fmtNum, fmtTemp, fmtMm } = __m['util'];
-const { windChill, wetBulb } = __m['phys'];
-
-// ---------- Kynnysarvot ----------
-
-const ADVICE = {
-  // Pukeutuminen: "tuntuu kuin" -lämpötilan korjaukset
-  activityOffset: { walk: 0, wait: -3, bike: -3, run: 8, ski: 8 },
-  // Sateenvarjo: ikkunatodennäköisyys ja määrä
-  umbrella: { yesP: 0.4, maybeP: 0.25, yesMm: 0.5, yesPeak: 0.3, maybeMm: 0.2, maybePeak: 0.1, ensYes: 0.5, ensMaybe: 0.3, windy: 8 },
-  uvShow: 3,
-  gustChip: 14,
-  windChip: 10,
-  // Omat huomiot (rajat perustuvat Ilmatieteen laitoksen varoitusrajoihin, mutta nimi ja ulkoasu ovat eri)
-  gust: { summer: [15, 20, 25], winter: [20, 25, 30] }, // 1.5.–31.10. / 1.11.–30.4. (puuska, m/s)
-  rain1h: [20, 30, 45],
-  rain24h: [50, 70, 120],
-  heat: [27, 30, 35],
-  cold: { south: [-20, -30, -35], central: [-25, -35, -40], north: [-30, -40, -45] },
-};
-
-// ---------- Apuja ----------
-
-const MINUS = '−';
-const trange = (a, b) => (fmtTemp(a) === fmtTemp(b) ? fmtTemp(a) : `${fmtTemp(a)} … ${fmtTemp(b)}`);
-const mps = (v) => `${fmtNum(v)} m/s`;
-const isSummerSeason = (month) => month >= 5 && month <= 10; // 1.5.–31.10.
-
-/** Tunnusluvut tuntivälille from..to (fc.hours-indeksit). */
-function windowStats(fc, from, to) {
-  const hs = fc.hours.slice(Math.max(0, from), to + 1);
-  const o = {
-    from, to, n: hs.length, feelMin: Infinity, feelMax: -Infinity, feelAvg: 0, tmin: Infinity, tmax: -Infinity,
-    wind: 0, iWind: from, gust: 0, gustHi: 0, iGust: from, precip: 0, peak: 0, snowW: 0, popEns: 0, uv: 0, thunder: 0, cloud: 0,
-  };
-  hs.forEach((h, k) => {
-    const i = from + k;
-    o.feelMin = Math.min(o.feelMin, h.feels);
-    o.feelMax = Math.max(o.feelMax, h.feels);
-    o.feelAvg += h.feels;
-    o.tmin = Math.min(o.tmin, h.temp);
-    o.tmax = Math.max(o.tmax, h.temp);
-    if (h.wind > o.wind) [o.wind, o.iWind] = [h.wind, i];
-    if (h.gust > o.gust) [o.gust, o.iGust] = [h.gust, i];
-    o.gustHi = Math.max(o.gustHi, h.gustHi ?? h.gust);
-    o.precip += h.precip;
-    o.peak = Math.max(o.peak, h.precip);
-    o.snowW += h.precip * h.snowShare;
-    if (h.popSrc === 'ens' && h.precip >= 0.05) o.popEns = Math.max(o.popEns, h.pop);
-    o.uv = Math.max(o.uv, h.uv ?? 0);
-    if (h.thunderShare >= 0.2) o.thunder = Math.max(o.thunder, h.thunderShare);
-    o.cloud += h.cloud;
-  });
-  const n = Math.max(1, hs.length);
-  o.feelAvg /= n;
-  o.cloud /= n;
-  o.snowShare = o.precip > 0 ? o.snowW / o.precip : 0;
-  if (!hs.length) Object.assign(o, { feelMin: 0, feelMax: 0, tmin: 0, tmax: 0 });
-  return o;
-}
-
-// ---------- Pukeutuminen ----------
-
-/** Rajat ovat "tuntuu kuin" -lämpötilan ylärajoja. short = kaistan teksti, long = chatin vastaus. */
-const OUTFIT = [
-  { below: -25, key: 'extreme', short: 'Toppatakki ja lämpöalusvaatteet', long: 'Erittäin kylmää: pue lämpöalusvaatteet, villakerros, toppatakki, pipo, kunnon käsineet ja kaulaliina.' },
-  { below: -15, key: 'severe', short: 'Talvitakki ja villakerros', long: 'Kovaa pakkasta: pue lämpöalusvaatteet, villapaita ja talvitakki sekä pipo, hanskat ja lämpimät kengät.' },
-  { below: -7, key: 'cold', short: 'Talvitakki, pipo ja hanskat', long: 'Kylmää: pue talvitakki, pipo, hanskat ja lämpimät kengät. Kerrospukeutuminen toimii hyvin.' },
-  { below: 0, key: 'frost', short: 'Lämmin takki ja pipo', long: 'Pakkasen puolella: pue lämmin takki, pipo ja ohuet hanskat.' },
-  { below: 6, key: 'cool', short: 'Välikausitakki tai tuulitakki', long: 'Viileää: pue lämmin välikausitakki tai tuulitakki. Ohut pipo tai kauluri voi olla paikallaan.' },
-  { below: 12, key: 'mild', short: 'Ohut takki tai huppari', long: 'Melko viileää: pue ohut takki tai paksu huppari.' },
-  { below: 17, key: 'soft', short: 'Ohut kerros, kevyt takki varalle', long: 'Leutoa: pitkähihainen tai ohut kerros riittää. Kevyt takki varalle.' },
-  { below: 22, key: 'warm', short: 'T-paita tai ohut paita riittää', long: 'Lämmintä: t-paita tai ohut paita riittää.' },
-  { below: 28, key: 'hot', short: 'Kevyet ja ilmavat vaatteet', long: 'Lämmintä: kevyet ja ilmavat vaatteet. Muista juoda ja suojautua auringolta.' },
-  { below: 999, key: 'scorching', short: 'Mahdollisimman kevyet vaatteet', long: 'Kuumaa: mahdollisimman kevyet vaatteet, aurinkosuoja ja riittävästi vettä.' },
-];
-
-/**
- * Pukeutumissuositus aikavälille. activity: walk | wait | bike | run | ski. sensitivity: −3…+3 °C
- * (negatiivinen = vilkuilee helposti, suositus on lämpimämpi).
- */
-function outfit(fc, from, to, { activity = 'walk', sensitivity = 0 } = {}) {
-  const st = windowStats(fc, from, to);
-  const base = (st.feelAvg + st.feelMin) / 2;
-  const ref = base + (ADVICE.activityOffset[activity] ?? 0) + sensitivity;
-  const tier = OUTFIT.find((t) => ref < t.below) || OUTFIT.at(-1);
-  const layered = st.feelMax - st.feelMin >= 8;
-  const windproof = st.wind >= 8 || st.gust >= 12;
-  return { ref, base, tier, layered, windproof, feelMin: st.feelMin, feelMax: st.feelMax, wind: st.wind, gust: st.gust, st };
-}
-
-// ---------- Sateenvarjo ----------
-
-/**
- * Tarvitaanko sateenvarjoa? level: yes | maybe | no. Perustuu mallien ikkunatodennäköisyyteen ("sataako ainakin 0,3 mm
- * jossain vaiheessa ikkunaa"), joka on rehellisempi kuin tuntikohtainen luku, kun mallit ovat eri mieltä ajoituksesta.
- */
-function umbrella(fc, from, to, { nowIdx = null } = {}) {
-  const U = ADVICE.umbrella;
-  const spans = wetSpans(fc, from, to);
-  const st = windowStats(fc, from, to);
-  const pm = fc.pm || [];
-  const pwin = pm.length ? windowPopPm(pm, from, to, 0.3, fc.lead0 || 0) : null;
-  const rainingNow = nowIdx != null && fc.hours[nowIdx] && fc.hours[nowIdx].precip >= 0.2 && fc.hours[nowIdx].popAgree >= 0.5;
-  const p = pwin ?? st.popEns;
-  const strong = p >= U.yesP || st.popEns >= U.ensYes;
-  const some = p >= U.maybeP || st.popEns >= U.ensMaybe;
-  let level = 'no';
-  if (rainingNow || (strong && (st.precip >= U.yesMm || st.peak >= U.yesPeak))) level = 'yes';
-  else if (some && (st.precip >= U.maybeMm || st.peak >= U.maybeMm / 2 || st.peak >= U.maybePeak)) level = 'maybe';
-  const first = spans[0] || null;
-  // Olomuoto: lumi ja räntä eivät tarvitse sateenvarjoa vaan päähineen ja kunnon kengät
-  const share = first ? (first.kind === 'snow' ? 1 : first.kind === 'sleet' ? 0.5 : 0) : st.snowShare;
-  const kind = share >= 0.6 ? 'snow' : share >= 0.25 ? 'sleet' : 'rain';
-  // Tuuli sateen aikana: kova tuuli kääntää sateenvarjon
-  let windWet = 0;
-  if (first) for (let i = first.start; i <= first.end; i++) windWet = Math.max(windWet, fc.hours[i].wind);
-  else windWet = st.wind;
-  const windy = windWet >= U.windy;
-  return { level, kind, windy, windWet, pwin, p, total: st.precip, peak: st.peak, spans, first, now: !!rainingNow };
-}
-
-/** Lyhyt aikamääre sateelle kaistan alariville: "sataa nyt, loppuu noin klo 16" tai "sade alkaa klo 14". */
-function rainWhen(fc, u, nowIdx, today) {
-  const s = u.first;
-  if (!s) return '';
-  if (u.now || (nowIdx != null && s.start <= nowIdx)) return `sataa nyt, loppuu noin klo ${endHour(fc.hours[s.end].t)}`;
-  if (s.pwin != null && s.pwin < 0.6) return `sadetta mahdollisesti ${spanLabel(fc, s.start, s.end, today)}`;
-  return `sade alkaa ${spanLabel(fc, s.start, s.start, today)}`;
-}
-
-// ---------- Liukkaus, halla, UV ----------
-
-/**
- * Liukkausarvio tunneittain: 3 = jäätävää sadetta, 2 = liukasta (jäätyvät märät pinnat, märkä lumi), 1 = kuuraa.
- * Arvio laskee yhdistelmäennusteesta, joten nollakelin tuntumassa luku on varovainen. Ei ole tiesääpalvelun tieto.
- */
-function slipperyHours(fc, from, to) {
-  const hits = [];
-  for (let i = from; i <= to; i++) {
-    const h = fc.hours[i];
-    if (!h) continue;
-    const prev = fc.hours.slice(Math.max(0, i - 6), i);
-    const prevT = prev.length ? prev[prev.length - 1].temp : h.temp;
-    const wetBefore = prev.reduce((a, x) => a + (x.temp > 0.5 && x.snowShare < 0.6 ? x.precip : 0), 0);
-    const liquid = h.precip * (1 - h.snowShare);
-    const tw = wetBulb(h.temp, h.hum ?? 85);
-    let level = 0;
-    let why = '';
-    if ((h.frzShare ?? 0) >= 0.3 && h.precip >= 0.05) (level = 3), (why = 'jäätävää sadetta');
-    else if (liquid >= 0.1 && h.temp <= 0 && h.temp >= -6 && tw <= 0.5) (level = 3), (why = 'jäätävää sadetta');
-    else if (wetBefore >= 0.5 && h.temp <= 0 && h.temp <= prevT + 0.3) (level = 2), (why = 'märät pinnat jäätyvät');
-    else if (h.snowShare >= 0.25 && h.precip >= 0.1 && h.temp >= -2 && h.temp <= 1) (level = 2), (why = 'märkää lunta nollakelillä');
-    else if (!h.isDay && h.temp >= -3 && h.temp <= 1.5 && (h.hum ?? 0) >= 90) (level = 1), (why = 'kuuraa');
-    if (level) hits.push({ i, level, why });
-  }
-  return hits;
-}
-
-/** Yhteenveto liukkaudesta: vakavin taso ja sen jakso. */
-function slippery(fc, from, to) {
-  const hits = slipperyHours(fc, from, to);
-  if (!hits.length) return { level: 0, hits };
-  const top = Math.max(...hits.map((x) => x.level));
-  const sel = hits.filter((x) => x.level >= Math.max(top, 2) || x.level === top);
-  const start = sel[0].i;
-  const end = sel.at(-1).i;
-  return { level: top, start, end, why: sel[0].why, hits };
-}
-
-/**
- * Hallanvaara touko–syyskuussa: maanpinta voi olla nollassa, vaikka ilma on plussalla. Palauttaa ensimmäisen yhtenäisen
- * yöjakson (start..end), ei koko ikkunan yli, jotta aikamääre ei kata välissä olevaa päivää.
- */
-function frostRisk(fc, from, to, month) {
-  if (month < 5 || month > 9) return null;
-  const hits = [];
-  for (let i = from; i <= to; i++) {
-    const h = fc.hours[i];
-    if (h.isDay) continue;
-    const d = h.cloud < 30 && h.wind < 3 ? 3 : h.cloud < 70 && h.wind < 5 ? 1.5 : 0.5;
-    if (h.temp > 0 && h.temp - d <= 0) hits.push({ i, hard: false });
-    else if (h.temp <= -2) hits.push({ i, hard: true });
-  }
-  if (!hits.length) return null;
-  let end = 0;
-  while (end + 1 < hits.length && hits[end + 1].i - hits[end].i <= 1) end++;
-  const run = hits.slice(0, end + 1);
-  return { start: run[0].i, end: run.at(-1).i, hard: run.some((x) => x.hard) };
-}
-
-/** UV-indeksi: näytetään vain, kun suojautuminen on järkevää (≥ 3). */
-function uvAdvice(fc, from, to) {
-  let max = 0;
-  let a = -1;
-  let b = -1;
-  for (let i = from; i <= to; i++) {
-    const u = fc.hours[i]?.uv ?? 0;
-    max = Math.max(max, u);
-    if (u >= ADVICE.uvShow) {
-      if (a < 0) a = i;
-      b = i;
-    }
-  }
-  if (max < ADVICE.uvShow) return null;
-  const rounded = Math.round(max);
-  const band = max >= 8 ? 'erittäin korkea' : max >= 6 ? 'korkea' : 'kohtalainen';
-  return { max: rounded, band, start: a, end: b };
-}
-
-// ---------- Omat huomiot ("SääÄlyn huomio") ----------
-
-const LEVEL_WORD = ['', 'huomio', 'vahva huomio', 'erittäin vahva huomio'];
-
-function p80(items) {
-  return wQuantile(items, 0.8);
-}
-
-/**
- * Sään ääri-ilmiöt aikavälille. Rajat ovat Ilmatieteen laitoksen varoitusrajojen mukaiset, mutta tulos on oma arvio
- * mallidatasta eikä virallinen varoitus. Puuskissa käytetään mallien painotettua 80. persentiiliä (gustHi), koska mallit
- * aliarvioivat huippupuuskia ja yksi poikkeava malli ei saa laukaista huomiota yksin.
- */
-function ownAlerts(fc, from, to, { month = 6, lat = 60 } = {}) {
-  const A = ADVICE;
-  const out = [];
-  const hs = (i) => fc.hours[i];
-  const lbl = (a, b) => spanLabel(fc, a, b, fc.hours[from].t.slice(0, 10));
-  const lvl = (v, th) => (v >= th[2] ? 3 : v >= th[1] ? 2 : v >= th[0] ? 1 : 0);
-
-  // Puuskat
-  const gTh = isSummerSeason(month) ? A.gust.summer : A.gust.winter;
-  let g = { v: 0, i: from };
-  for (let i = from; i <= to; i++) if ((hs(i).gustHi ?? hs(i).gust) > g.v) g = { v: hs(i).gustHi ?? hs(i).gust, i };
-  if (lvl(g.v, gTh)) {
-    const l = lvl(g.v, gTh);
-    let a = g.i;
-    let b = g.i;
-    while (a > from && (hs(a - 1).gustHi ?? hs(a - 1).gust) >= gTh[0]) a--;
-    while (b < to && (hs(b + 1).gustHi ?? hs(b + 1).gust) >= gTh[0]) b++;
-    out.push({ key: 'gust', level: l, title: l >= 3 ? 'Myrskyisiä puuskia' : l === 2 ? 'Erittäin kovia puuskia' : 'Kovia puuskia', text: `Puuskat voivat nousta jopa ${mps(g.v)} ${lbl(a, b)}. Varmista irtotavarat ja varo kaatuvia oksia.`, short: `puuskat jopa ${mps(g.v)} ${lbl(a, b)}`, start: a, end: b });
-  }
-  // Keskituuli (myrsky)
-  const st = windowStats(fc, from, to);
-  if (st.wind >= 21) out.push({ key: 'storm', level: 3, title: 'Myrskytuulta', text: `Keskituuli nousee jopa ${mps(st.wind)} ${lbl(st.iWind, st.iWind)}.`, short: `keskituuli jopa ${mps(st.wind)} ${lbl(st.iWind, st.iWind)}`, start: st.iWind, end: st.iWind });
-
-  // Rankkasade: yksittäisten mallien tuntisade ja jakson kokonaissade (mallien 80. persentiili)
-  const pm = fc.pm || [];
-  if (pm.length) {
-    let hr = { v: 0, i: from };
-    for (let i = from; i <= to; i++) {
-      const items = pm.filter((m) => m.p[i] != null).map((m) => ({ v: m.p[i], w: m.model.weight }));
-      const v = items.length >= 2 ? p80(items) : 0;
-      if (v > hr.v) hr = { v, i };
-    }
-    const l1 = lvl(hr.v, A.rain1h);
-    const days = pm.map((m) => ({ v: m.p.slice(from, Math.min(to, from + 23) + 1).reduce((a, x) => a + (x ?? 0), 0), w: m.model.weight }));
-    const tot = days.length >= 2 ? p80(days) : 0;
-    const l24 = lvl(tot, A.rain24h);
-    if (Math.max(l1, l24)) {
-      const l = Math.max(l1, l24);
-      out.push({ key: 'rain', level: l, title: 'Rankkasateen mahdollisuus', text: l1 >= l24 ? `Tunnissa voi sataa jopa ${fmtMm(hr.v)} ${lbl(hr.i, hr.i)}.` : `Vuorokaudessa voi sataa jopa ${fmtMm(tot)}.`, short: l1 >= l24 ? `jopa ${fmtMm(hr.v)} tunnissa ${lbl(hr.i, hr.i)}` : `jopa ${fmtMm(tot)} vuorokaudessa`, start: hr.i, end: hr.i });
-    }
-  }
-
-  // Helle
-  const tmax = Math.max(...fc.hours.slice(from, to + 1).map((h) => h.temp));
-  const lh = lvl(tmax, A.heat);
-  if (lh) out.push({ key: 'heat', level: lh, title: 'Helle', text: `Ylin lämpötila nousee noin ${fmtTemp(tmax)}. Juo riittävästi ja vältä rasitusta päivän kuumimpaan aikaan.`, short: `ylin noin ${fmtTemp(tmax)}`, start: from, end: to });
-
-  // Kova pakkanen: ilman lämpötila tai tuulen viilennys, alue leveysasteen mukaan
-  const zone = lat >= 66 ? 'north' : lat >= 62.5 ? 'central' : 'south';
-  const cTh = A.cold[zone]; // [keltainen, oranssi, punainen] -raja; omissa huomioissa vain taso 1–3
-  let c = { v: 99, i: from };
-  for (let i = from; i <= to; i++) {
-    const h = hs(i);
-    const v = Math.min(h.temp, h.temp <= 10 ? windChill(h.wind, h.temp) : h.temp);
-    if (v < c.v) c = { v, i };
-  }
-  const lcold = c.v <= cTh[2] ? 3 : c.v <= cTh[1] ? 2 : c.v <= cTh[0] ? 1 : 0;
-  if (lcold) out.push({ key: 'cold', level: lcold, title: 'Kova pakkanen', text: `Pakkanen kiristyy jopa ${MINUS}${fmtNum(Math.abs(c.v))}° (tuulen viilennys mukaan lukien) ${lbl(c.i, c.i)}. Peitä iho ja vältä pitkää oleskelua ulkona.`, short: `jopa ${MINUS}${fmtNum(Math.abs(c.v))}° ${lbl(c.i, c.i)}`, start: c.i, end: c.i });
-
-  // Ukkonen: vain mahdollisuus, ei prosenttia
-  const thMin = month >= 5 && month <= 9 ? 0.2 : 0.6;
-  let t0 = -1;
-  let t1 = -1;
-  for (let i = from; i <= to; i++) {
-    if ((hs(i).thunderShare ?? 0) >= thMin) {
-      if (t0 < 0) t0 = i;
-      t1 = i;
-    }
-  }
-  if (t0 >= 0) out.push({ key: 'thunder', level: 1, title: 'Ukkosen mahdollisuus', text: `Osa malleista ennustaa ukkosta ${lbl(t0, t1)}. Ukkosta ei voi ennustaa tarkasti: seuraa taivasta ja hakeudu ukkosella sisälle.`, short: lbl(t0, t1), start: t0, end: t1 });
-
-  out.forEach((a) => (a.word = LEVEL_WORD[a.level]));
-  return out.sort((a, b) => b.level - a.level);
-}
-
-// ---------- Vastauskaista ----------
-
-/**
- * Ikkuna, jota vastauskaista koskee: aamulla koko päivä, päivällä seuraavat 6 tuntia, illalla ja yöllä huomisen päivä
- * (silloin kysytään yleensä seuraavan päivän pukeutumista). Palauttaa fc.hours-indeksit.
- */
-function verdictWindow(fc, nowMs, force = 'auto') {
-  const { idx, local } = nowPosition(fc, nowMs);
-  const last = fc.hours.length - 1;
-  const h = local.hour;
-  const dayStr = local.date;
-  const findDay = (date, hour) => fc.hours.findIndex((x) => x.t === `${date}T${String(hour).padStart(2, '0')}:00`);
-  if (force === 'tomorrow') {
-    const date = new Date(Date.parse(dayStr + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
-    const a = findDay(date, 7);
-    const b = findDay(date, 17);
-    if (a >= 0 && b >= a) return { from: a, to: b, kind: 'tomorrow', label: 'huomenna', nowIdx: idx, forced: true };
-  }
-  if (force !== 'today' && (h >= 20 || h < 5)) {
-    // Yö: huomisen aamusta iltapäivään (jos kello on 00–04, "huomenna" on tämä päivä)
-    const date = h >= 20 ? new Date(Date.parse(dayStr + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10) : dayStr;
-    const a = findDay(date, 7);
-    const b = findDay(date, 17);
-    if (a >= 0 && b >= a) return { from: a, to: b, kind: 'tomorrow', label: h >= 20 ? 'huomenna' : 'aamulla', nowIdx: idx };
-  }
-  if (h < 9) {
-    const e18 = findDay(dayStr, 18);
-    return { from: idx, to: Math.min(last, Math.max(idx + 1, e18 >= 0 ? e18 : idx + 12)), kind: 'day', label: 'tänään', nowIdx: idx };
-  }
-  return { from: idx, to: Math.min(last, idx + 6), kind: 'soon', label: 'seuraavat tunnit', nowIdx: idx };
-}
-
-/** "ei sadetta klo 21 asti · seuraava sade huomenna klo 00" tai "sade alkaa jo huomenna klo 00", jos ikkunan ulkopuolinen sade alkaa ennen sitä. */
-function dryText(fc, win, nowIdx, today) {
-  const { from, to } = win;
-  const last = fc.hours.length - 1;
-  if (win.kind === 'tomorrow' || win.kind === 'day') {
-    const pre = wetSpans(fc, Math.max(0, from - 4), to).find((sp) => sp.start < from && sp.end >= from - 1);
-    if (pre) return `sade alkaa jo ${spanLabel(fc, pre.start, pre.end, today)}`;
-  }
-  const next = to < last ? wetSpans(fc, to + 1, Math.min(last, to + 36))[0] : null;
-  const base = `ei sadetta klo ${endHour(fc.hours[to].t)} asti`;
-  return next ? `${base} · seuraava sade ${spanLabel(fc, next.start, next.end, today)}` : base;
-}
-
-/**
- * Vastauskaistan sisältö: enintään neljä kaistaa (takki, sateenvarjo + kaksi tärkeintä lisäkaistaa) ja yksi koodilla tehty lause.
- * Ääri-ilmiöt (alerts) palautetaan erikseen: ne näytetään sivun yläreunan huomiokaistalla, ei neuvojen joukossa.
- * opts.nowcast: tutkaennuste (nowcast.js) jos saatavilla; opts.month, opts.lat; opts.activity, opts.sensitivity.
- */
-function verdict(fc, nowMs, opts = {}) {
-  const win = verdictWindow(fc, nowMs, opts.window);
-  const { from, to, nowIdx } = win;
-  const today = fc.hours[nowIdx].t.slice(0, 10);
-  const month = opts.month ?? +today.slice(5, 7);
-  const lat = opts.lat ?? fc.lat ?? 60;
-  const future = win.kind === 'tomorrow'; // huomisen ikkunassa "nyt" ei ole olennainen
-  const a = fc.hours[from].t;
-  const b = fc.hours[to].t;
-  win.caption = win.kind === 'soon' ? 'Seuraavat 6 tuntia' : `${win.kind === 'tomorrow' ? 'Huomenna' : 'Tänään'} klo ${hh(a)}–${endHour(b)}`;
-  const o = outfit(fc, from, to, opts);
-  const u = umbrella(fc, from, to, { nowIdx: future ? null : nowIdx });
-  const sl = slippery(fc, from, to);
-  const uv = uvAdvice(fc, from, to);
-  const fr = frostRisk(fc, from, to, month);
-  const alerts = ownAlerts(fc, from, Math.min(fc.hours.length - 1, Math.max(to, nowIdx + 24)), { month, lat });
-  const chips = [];
-  const parts = [];
-
-  // Takki
-  const extras = [];
-  if (o.windproof && o.ref < 17) extras.push('tuulenpitävä uloin kerros');
-  if (o.layered) extras.push('kerrospukeutuminen');
-  chips.push({ key: 'coat', level: 'info', text: o.tier.short, sub: `tuntuu kuin ${trange(o.feelMin, o.feelMax)}`, extras });
-  parts.push(o.ref >= 22 ? 'Takkia ei tarvita' : `Pukeudu: ${o.tier.short.charAt(0).toLowerCase()}${o.tier.short.slice(1)}`);
-
-  // Sateenvarjo, tutkaennusteen kanssa
-  const nc = !future && opts.nowcast && opts.nowcast.ok ? opts.nowcast : null;
-  let level = u.level;
-  let sub = '';
-  if (nc) {
-    if (nc.state === 'wet') (level = 'yes'), (sub = nc.endMin != null ? `sataa nyt, loppuu noin ${nc.endMin} min kuluttua` : 'sataa nyt');
-    else if (nc.startMin != null && nc.startMin <= 120) (level = level === 'no' ? 'yes' : level), (sub = `sade alkaa noin ${nc.startMin} min kuluttua`);
-  }
-  if (!sub) sub = rainWhen(fc, u, future ? null : nowIdx, today);
-  const lead = sub ? sub.split(' · ')[0] : '';
-  const kindWord = u.kind === 'snow' ? 'Lunta' : u.kind === 'sleet' ? 'Räntää' : 'Sadetta';
-  let text;
-  let part;
-  if (level === 'no') {
-    text = 'Ei sateenvarjoa';
-    sub = dryText(fc, win, nowIdx, today);
-    part = 'Sateenvarjoa ei tarvita';
-  } else if (u.kind === 'snow') {
-    text = level === 'yes' ? 'Lunta tulossa' : 'Lumikuuron mahdollisuus';
-    sub = [sub, 'huppu tai pipo, pitävät kengät'].filter(Boolean).join(' · ');
-    part = `${kindWord} on tulossa${lead ? ` (${lead})` : ''}`;
-  } else if (u.kind === 'sleet') {
-    text = level === 'yes' ? 'Räntää tulossa' : 'Räntäkuuron mahdollisuus';
-    sub = [sub, 'vedenpitävät kengät'].filter(Boolean).join(' · ');
-    part = `${kindWord} on tulossa${lead ? ` (${lead})` : ''}`;
-  } else if (u.windy) {
-    text = level === 'yes' ? 'Sadetakki, ei sateenvarjoa' : 'Sadetakki varalle';
-    sub = [sub, `tuulee ${mps(u.windWet)}`].filter(Boolean).join(' · ');
-    part = `Ota sadetakki${lead ? ` (${lead})` : ''}: tuuli on liian kova sateenvarjolle`;
-  } else {
-    text = level === 'yes' ? 'Sateenvarjo mukaan' : 'Sateenvarjo varmuuden vuoksi';
-    part = `${level === 'yes' ? 'Ota sateenvarjo mukaan' : 'Sateenvarjo voi olla tarpeen'}${lead ? ` (${lead})` : ''}`;
-  }
-  chips.push({ key: 'umbrella', level, text, sub, kind: u.kind });
-  parts.push(part);
-
-  // Lisäkaistat tärkeysjärjestyksessä
-  const extra = [];
-  if (sl.level >= 2 || (sl.level === 1 && win.kind !== 'soon')) {
-    const when = spanLabel(fc, sl.start, sl.end, today);
-    extra.push({ pri: 90 + sl.level, chip: { key: 'slippery', level: sl.level >= 2 ? 'warn' : 'info', text: sl.level === 3 ? 'Erittäin liukasta' : sl.level === 2 ? 'Liukkaan riski' : 'Kuuraa mahdollista', sub: `${when}: ${sl.why}` }, part: sl.level >= 2 ? `Liukkaan riski ${when}` : '' });
-  }
-  if (o.st.gust >= ADVICE.gustChip && !alerts.some((x) => x.key === 'gust' || x.key === 'storm')) extra.push({ pri: 60, chip: { key: 'wind', level: 'info', text: 'Tuulee kovaa', sub: `puuskat jopa ${mps(o.st.gust)} ${spanLabel(fc, o.st.iGust, o.st.iGust, today)}` }, part: `Tuulee kovaa (puuskat ${mps(o.st.gust)})` });
-  if (uv) extra.push({ pri: 50, chip: { key: 'uv', level: 'info', text: `UV ${uv.max} · ${uv.band}`, sub: `suojaudu ${spanLabel(fc, uv.start, uv.end, today)}` }, part: '' });
-  if (fr) extra.push({ pri: 55, chip: { key: 'frost', level: 'info', text: fr.hard ? 'Kova halla mahdollinen' : 'Hallanvaara', sub: `yöllä ${spanLabel(fc, fr.start, fr.end, today)}` }, part: 'Hallanvaara yöllä' });
-  const fog = fc.hours.slice(from, to + 1).map((h, k) => ({ h, i: from + k })).filter((x) => x.h.sym === 'fog');
-  if (fog.length) extra.push({ pri: 45, chip: { key: 'fog', level: 'info', text: 'Sumua mahdollista', sub: `näkyvyys voi olla heikko ${spanLabel(fc, fog[0].i, fog.at(-1).i, today)}` }, part: '' });
-  extra.sort((x, y) => y.pri - x.pri);
-  for (const e of extra.slice(0, 2)) {
-    chips.push(e.chip);
-    if (e.part) parts.push(e.part);
-  }
-  return { win, chips, alerts, sentence: `${parts.join('. ')}.`, outfit: o, umbrella: { ...u, level }, slippery: sl, uv, frost: fr };
-}
-
-/** Pelkkä chatin pukeutumisteksti (sama laskenta kuin kaistalla). */
-function outfitSentence(o) {
-  return o.tier.long;
-}
-return { ADVICE, windowStats, OUTFIT, outfit, umbrella, rainWhen, slipperyHours, slippery, frostRisk, uvAdvice, ownAlerts, verdictWindow, verdict, outfitSentence };
-})();
-
 // ---- answer.js ----
 __m['answer'] = (() => {
 // answer.js: SääÄlyn sisäinen vastausmoottori. Vastaa suomenkielisiin sääkysymyksiin pelkästään sovelluksen
@@ -4564,6 +6427,8 @@ const { placeKey, haversineKm } = __m['geo'];
 const { outfit, slipperyHours } = __m['advice'];
 const { matchInflected, fold } = __m['gazetteer'];
 const { airWindow, grains, POLLEN } = __m['airquality'];
+const { accuracyInfo } = __m['validation'];
+const { recommend, activityOf } = __m['activity'];
 
 // ---------- Apurit ----------
 
@@ -5233,7 +7098,43 @@ function hourScore(a, h) {
   return s;
 }
 
+/** Kävely, lenkki, pyöräily ja yleinen ulkoilu lasketaan activity.js:llä (sama tulos kuin Tunnit-sivun Parhaat ajat). */
+const ACTIVITY_IDS = new Set(['walk', 'run', 'bike', 'outside']);
+const VERDICT_RANK = { hyvä: 2, kohtalainen: 1, huono: 0 };
+
+function composeActivity(X, w, q) {
+  const { fc } = X;
+  const id = q.activity?.id || 'outside';
+  const opts = { activity: activityOf(id), air: X.air, warnings: X.warnings || [], to: id === 'outside' ? 'ulkoiluun' : undefined, dayWord: true };
+  const t = trim(w);
+  let rec;
+  if (!w.explicit) rec = recommend(fc, X.nowMs, { ...opts, day: 'today' }); // ei ajankohtaa: loppupäivä (illalla huominen)
+  else if (t.kind === 'days') {
+    // Jakson paras päivä: ensin arvio, sitten pisteet; tasapelissä aikaisempi
+    const recs = t.days.map((d) => recommend(fc, X.nowMs, { ...opts, range: { from: d.from, to: d.to, label: d.label } }));
+    rec = recs.reduce((m, r) => (VERDICT_RANK[r.verdict] * 1000 + r.score > VERDICT_RANK[m.verdict] * 1000 + m.score ? r : m));
+  } else rec = recommend(fc, X.nowMs, { ...opts, range: { from: t.from, to: t.to, label: w.label } });
+  if (rec.from < 0) return [`Ajanjaksolle (${w.label}) ei ole riittävästi ennustetunteja arvioon.`];
+  const out = [];
+  if (rec.warning) out.push(`**Ilmatieteen laitoksen varoitus:** ${rec.warning.text}.${rec.warning.inWindow ? '' : ' Suositeltu aika on varoituksen ulkopuolella.'}`);
+  const yesNo = !q.flags.askWhen && /(?:^| )(?:kannattaako|voiko|voinko|voisiko|voisinko|sopiiko|pääseekö|pääsenkö|ehtiikö|ehdinkö)(?: |$)/u.test(q.N);
+  const lead = { hyvä: 'Kyllä, keli sopii.', kohtalainen: 'Onnistuu, mutta keli on vain kohtalainen.', huono: 'Ei kovin hyvä ajankohta.' }[rec.verdict];
+  out.push(yesNo ? `**${lead}** ${rec.headline}` : `**${rec.headline}**`);
+  if (rec.reasons.length) out.push(`${cap(rec.reasons.join(', '))}.`);
+  if (rec.alt) out.push(`Toinen hyvä vaihtoehto: ${rec.alt.time}.`);
+  for (const c of rec.caveats) out.push(`Huomaa: ${c}.`);
+  if (rec.note) out.push(rec.note);
+  const a = rec.hours[0].i;
+  const b = rec.hours.at(-1).i;
+  const wet = wetSpans(fc, a, b).filter((s) => s.total >= 0.3 && (s.end < rec.from || s.start > rec.to));
+  if (wet.length) out.push(`Vältä ${spanText(X, wet[0].start, wet[0].end, refDateOf(X, w))}: silloin sataa.`);
+  out.score = rec.score / 10; // vertailu (composeCompareGeneric) käyttää asteikkoa 0–10
+  out.head = rec.headline;
+  return out;
+}
+
 function composeOutdoor(X, w, q) {
+  if (ACTIVITY_IDS.has(q.activity?.id || 'outside')) return composeActivity(X, w, q);
   const { fc } = X;
   const act = ACT[q.activity?.id] || ACT.outside;
   const t = trim(w);
@@ -5539,7 +7440,20 @@ function composeConfidence(X, w) {
   const out = [];
   const level = f.spread < 2 ? 'melko samaa mieltä' : f.spread < 4 ? 'osittain samaa mieltä' : 'selvästi eri mieltä';
   out.push(`Mallit ovat ${w.label} ${level}: lämpötilaennusteiden hajonta on keskimäärin ${fmtNum(f.spread, 1)}° (${fc.modelsUsed}/${fc.modelsTotal} mallia käytössä).`);
-  out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+  // Mitattu osuvuus (validation.js): ennusteita on verrattu Suomen sääasemien havaintoihin. Ilman sitä kerrotaan, ettei hajonta mittaa osumista.
+  let acc = null;
+  try {
+    acc = accuracyInfo(X.accuracy);
+  } catch {
+    acc = null;
+  }
+  if (acc?.state === 'ready') {
+    out.push('Hajonta kertoo mallien yksimielisyydestä: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+    out.push(`**Mitattu osuvuus** (Suomen sääasemat): ${acc.lines.join(' ')}`);
+  } else {
+    out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+    if (acc) out.push(acc.text);
+  }
   if (stats.n >= 3) out.push(...agreementLines(stats, t.from === t.to).slice(1));
   const dev = stats.rows
     .map((r) => ({ r, d: r.tmax == null ? 0 : Math.abs(r.tmax - f.tmax) }))
@@ -5700,10 +7614,12 @@ const isCurrent = (p, cur) => Boolean(cur) && (lc(p.name) === lc(cur.name) || ha
 // ---------- Pääfunktio ----------
 
 /**
- * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air? }.
+ * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air?, warnings?, accuracy? }.
+ * accuracy: ennusteiden mitattu osuvuus (validation.js parseSummary), sama koko Suomelle.
  * favorites: käyttäjän suosikkipaikat (favorites.js); niiden nimet ratkeavat ennen paikkahakua.
  * nowcast: tutkaennusteen tulkinta (nowcast.js summarizeNowcast), vain nykyiselle paikalle.
  * air: ilmanlaatu ja siitepöly (airquality.js parseAir) nykyiselle paikalle; muiden paikkojen ilma tulee forecastFor-funktion kentästä air.
+ * warnings: nykyisen paikan viralliset varoitukset (warnings.js warningsAt); Parhaat ajat -laskenta (activity.js) käyttää niitä.
  * Palauttaa { text, intents, place, last, understood }. last tallennetaan seuraavaa kysymystä varten.
  */
 async function answerQuestion(text, ctx) {
@@ -5795,7 +7711,7 @@ async function answerQuestion(text, ctx) {
       }
     }
     const used = cur ? ctx.place : place;
-    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null } });
+    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null, warnings: cur ? ctx.warnings || [] : [], accuracy: ctx.accuracy || null } });
   }
 
   const qq = { ...q, activity, when };
@@ -6132,7 +8048,7 @@ function composeCompareGeneric(items, intent, q, nowMs) {
     } else if (intent === 'outdoor') {
       const lines = composeOutdoor(it.X, w, it.qv);
       v = lines.score ?? -99;
-      text = String(lines[0]).replace(/^Kyllä, sopii\. /, '');
+      text = lines.head ?? String(lines[0]).replace(/^Kyllä, sopii\. /, '');
     } else {
       v = f.tavg;
       text = trange(f.tmin, f.tmax);
@@ -6309,334 +8225,6 @@ function fetchNowcast(lat, lon, { fetchFn = defaultFetch, timeoutMs = 6000, sign
 return { NOWCAST_BASE, WET_MMH, STALE_MIN, nowcastUrl, parseNowcast, intensityWord, summarizeNowcast, fetchNowcast };
 })();
 
-// ---- warnings.js ----
-__m['warnings'] = (() => {
-// warnings.js: Ilmatieteen laitoksen viralliset säävaroitukset (CAP 1.2 -syöte, alerts.fmi.fi).
-// Selain ei voi hakea syötettä suoraan, koska palvelu ei salli sitä (CORS). Siksi GitHub Actions hakee syötteen itse (tools/mirror-warnings.mjs),
-// tiivistää sen ja tallentaa repon haaraan warnings-data, josta sovellus lukee sen (MIRROR_URL). Syöte on koko Suomen kattava:
-// vaikuttavat varoitukset valitaan laitteella pisteen ja monikulmion leikkauksella, joten sijaintia ei lähetetä mihinkään.
-// Lähde on lisä: jos peili ei vastaa tai on vanhentunut, sovellus ei näytä virhettä (sources.js).
-// Atom-syötteen CAP voi olla upotettuna, tekstinä <content>-elementin sisällä tai vain linkkinä; kaikki kolme tuetaan (peilityökalu käyttää näitä).
-// XML luetaan pienellä omalla jäsentimellä (DOMParser ei ole Nodessa, ja jäsentimen pitää olla testattavissa ilman selainta).
-
-const { defaultFetch, localNow } = __m['util'];
-const { timedRequest } = __m['sources'];
-
-const MIRROR_URL = 'https://raw.githubusercontent.com/juukal-ctrl/saaaly/warnings-data/warnings.json';
-const FMI_WARNINGS_PAGE = 'https://www.ilmatieteenlaitos.fi/varoitukset';
-const MAX_XML = 16_000_000; // oikea syöte sisältää kolmikielisiä monikulmioita ja voi olla useita megatavuja
-const MAX_DEPTH = 64;
-
-// ---------- XML ----------
-
-const ENT = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
-const decode = (s) =>
-  s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
-    if (e[0] === '#') {
-      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-    }
-    return ENT[e] ?? m;
-  });
-const local = (name) => name.slice(name.indexOf(':') + 1); // nimiavaruuden etuliite pois: cap:alert -> alert
-const TOKEN = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<\/([^\s>]+)\s*>|<([^\s/>!?][^\s/>]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)|(<)/g;
-const ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-
-/** Pieni toleranssi XML-jäsennin: elementit, attribuutit, teksti, CDATA. Palauttaa { name, attrs, kids, text }-puun. Heittää, jos rakenne on rikki. */
-function parseXml(src) {
-  if (typeof src !== 'string' || src.length > MAX_XML) throw new Error('XML ei jäsenny');
-  const root = { name: '#root', attrs: {}, kids: [], text: '' };
-  const stack = [root];
-  TOKEN.lastIndex = 0;
-  let m;
-  while ((m = TOKEN.exec(src))) {
-    const top = stack[stack.length - 1];
-    if (m[1] !== undefined) top.text += m[1];
-    else if (m[2] !== undefined) {
-      if (stack.length < 2 || top.name !== local(m[2])) throw new Error('XML ei jäsenny');
-      stack.pop();
-    } else if (m[3] !== undefined) {
-      const attrs = {};
-      for (const a of m[4].matchAll(ATTR)) attrs[local(a[1])] = decode(a[2] ?? a[3] ?? '');
-      const node = { name: local(m[3]), attrs, kids: [], text: '' };
-      top.kids.push(node);
-      if (!m[5]) {
-        if (stack.length > MAX_DEPTH) throw new Error('XML ei jäsenny');
-        stack.push(node);
-      }
-    } else if (m[6] !== undefined) top.text += decode(m[6]);
-    else if (m[7] !== undefined) throw new Error('XML ei jäsenny');
-  }
-  if (stack.length !== 1 || !root.kids.length) throw new Error('XML ei jäsenny'); // tyhjä vastaus ei ole kelvollinen syöte
-  return root;
-}
-
-const kids = (n, name) => n.kids.filter((k) => k.name === name);
-const kid = (n, name) => n.kids.find((k) => k.name === name);
-const txt = (n, name) => (kid(n, name)?.text || '').trim();
-function findAll(n, name, out = []) {
-  for (const k of n.kids) {
-    if (k.name === name) out.push(k);
-    findAll(k, name, out);
-  }
-  return out;
-}
-
-// ---------- CAP ----------
-
-const parsePoly = (text) =>
-  text
-    .trim()
-    .split(/\s+/)
-    .map((pt) => pt.split(',').map(Number))
-    .filter((p) => p.length === 2 && p.every(Number.isFinite)); // [lat, lon]
-
-function alertNodes(root) {
-  const alerts = findAll(root, 'alert');
-  if (alerts.length) return alerts;
-  // CAP voi olla Atom-merkinnän sisällä tekstinä (&lt;alert …&gt;)
-  const out = [];
-  for (const c of [...findAll(root, 'content'), ...findAll(root, 'summary')]) {
-    const s = c.text.trim();
-    if (!s.startsWith('<')) continue;
-    try {
-      out.push(...findAll(parseXml(s), 'alert'));
-    } catch {
-      /* yksi huono merkintä ei kaada muita */
-    }
-  }
-  return out;
-}
-
-/** CAP-varoitukset (Atom-syötteestä tai yksittäisestä CAP-tiedostosta) litteiksi riveiksi yhdellä kielellä. Ei sisällä peruttuja, korvattuja eikä testiviestejä. */
-function parseCapAlerts(xml, lang = 'fi-FI') {
-  return capFromRoot(parseXml(xml), lang);
-}
-
-function capFromRoot(root, lang) {
-  const nodes = alertNodes(root);
-  const replaced = new Set(); // Cancel ja Update viittaavat aiempaan viestiin (references: "lähettäjä,tunniste,aika")
-  for (const a of nodes) {
-    const type = txt(a, 'msgType');
-    if (type === 'Cancel' || type === 'Update') for (const r of txt(a, 'references').split(/\s+/)) if (r.split(',')[1]) replaced.add(r.split(',')[1]);
-  }
-  const out = [];
-  const seen = new Set();
-  for (const a of nodes) {
-    const id = txt(a, 'identifier');
-    if (txt(a, 'msgType') === 'Cancel' || replaced.has(id) || (id && seen.has(id))) continue;
-    const status = txt(a, 'status');
-    if (status && status !== 'Actual') continue; // Test, Exercise, Draft
-    const infos = kids(a, 'info');
-    const info = infos.find((i) => txt(i, 'language') === lang) || infos[0];
-    if (!info) continue;
-    if (id) seen.add(id);
-    const params = Object.fromEntries(kids(info, 'parameter').map((p) => [txt(p, 'valueName'), txt(p, 'value')]));
-    out.push({
-      id,
-      event: txt(info, 'event'),
-      severity: txt(info, 'severity'),
-      color: params.color || '',
-      headline: txt(info, 'headline'),
-      description: txt(info, 'description'),
-      instruction: txt(info, 'instruction'),
-      onset: Date.parse(txt(info, 'onset') || txt(info, 'effective') || txt(a, 'sent')),
-      expires: Date.parse(txt(info, 'expires')),
-      areas: kids(info, 'area').map((ar) => ({ desc: txt(ar, 'areaDesc'), polys: kids(ar, 'polygon').map((p) => parsePoly(p.text)).filter((r) => r.length >= 3) })),
-    });
-  }
-  return out;
-}
-
-/** Atom-syöte: { alerts, links }. links on CAP-tiedostojen osoitteet silloin, kun merkinnät vain viittaavat niihin. */
-function parseCapFeed(xml, lang = 'fi-FI') {
-  const root = parseXml(xml);
-  const alerts = capFromRoot(root, lang);
-  const links = [];
-  for (const entry of findAll(root, 'entry')) {
-    for (const l of kids(entry, 'link')) {
-      const href = l.attrs.href || '';
-      if (/^https:\/\//.test(href) && (/cap/i.test(l.attrs.type || '') || /\.xml$/i.test(href)) && !links.includes(href)) links.push(href);
-    }
-  }
-  return { alerts, links };
-}
-
-/** Syöte koskee vain Suomea (ja sen merialueita): muualla ei haeta eikä näytetä mitään. */
-const inFinland = (lat, lon) => lat >= 59.4 && lat <= 70.2 && lon >= 19 && lon <= 32;
-
-/** Säteenheitto-testi [lat, lon] -pisteistä koostuvalle renkaalle. */
-function inPoly(lat, lon, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [yi, xi] = ring[i];
-    const [yj, xj] = ring[j];
-    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-/** Voimassa olevat varoitukset, joiden alueeseen piste kuuluu. */
-const warningsAt = (list, lat, lon, now = Date.now()) => list.filter((w) => w.expires > now && w.areas.some((a) => a.polys.some((r) => inPoly(lat, lon, r))));
-
-// ---------- Näkymälle ----------
-
-const WD = ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'];
-const TZ = 'Europe/Helsinki';
-const stamp = (ms) => {
-  const l = localNow(ms, TZ);
-  const [y, m, d] = l.date.split('-').map(Number);
-  return { date: l.date, hour: l.hour, label: `${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}.${m}.` };
-};
-
-/** "voimassa nyt, päättyy tänään klo 18" / "huomenna klo 06–12" / "ti 17.11. klo 22 – ke 18.11. klo 08" */
-function whenText(onset, expires, nowMs) {
-  const today = stamp(nowMs).date;
-  const tomorrow = stamp(nowMs + 86400000).date;
-  const day = (s) => (s.date === today ? 'tänään' : s.date === tomorrow ? 'huomenna' : s.label);
-  const b = stamp(expires);
-  if (!(onset > nowMs)) return `voimassa nyt, päättyy ${day(b)} klo ${b.hour}`;
-  const a = stamp(onset);
-  if (a.date === b.date) return `${day(a)} klo ${a.hour}–${b.hour}`;
-  return `${day(a)} klo ${a.hour} – ${day(b)} klo ${b.hour}`;
-}
-
-const RANK = { Extreme: 3, Severe: 2, Moderate: 1 };
-const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-
-/** Varoitukset alertsHtml-rivien muotoon ({severity, title, when, text}): vain voimassa olevat ja seuraavan 48 tunnin sisällä alkavat, vakavin ensin. */
-function officialRows(list, lat, lon, nowMs, max = 3) {
-  return warningsAt(list, lat, lon, nowMs)
-    .filter((w) => RANK[w.severity] && !(w.onset > nowMs + 48 * 3600000)) // Minor ja tuntematon eivät ole varoituksia
-    .sort((a, b) => RANK[b.severity] - RANK[a.severity] || a.onset - b.onset)
-    .slice(0, max)
-    .map((w) => {
-      const area = w.areas.find((a) => a.polys.some((r) => inPoly(lat, lon, r)))?.desc || '';
-      return {
-        id: w.id,
-        severity: w.severity,
-        title: w.event || w.headline || 'Säävaroitus',
-        when: [area, whenText(w.onset, w.expires, nowMs)].filter(Boolean).join(' · '),
-        time: whenText(w.onset, w.expires, nowMs),
-        area,
-        text: clip([w.description, w.instruction].filter(Boolean).join(' '), 600),
-      };
-    });
-}
-
-// ---------- Peili ----------
-
-const MIRROR_VERSION = 1;
-const MIRROR_MAX_AGE = 6 * 3600000; // tätä vanhempaa peiliä ei käytetä: varoitus on voinut tulla sen jälkeen
-// Rajat on mitoitettu oikeasta aineistosta (17.11.2026: 7 varoitusta, enintään 35 aluetta ja 2177 pistettä per rengas, yhteensä 590 kt) reilusti yläkanttiin.
-// Liikennesää-varoituksissa on kuntakohtaisia alueita kymmeniä, ja laajassa ilmiössä varoituksia on moninkertaisesti.
-const MAX_JSON = 6_000_000;
-const MAX_ALERTS = 200;
-const MAX_AREAS = 500;
-const MAX_POLYS = 50;
-const MAX_RING = 20000;
-const SEVERITIES = new Set(['Extreme', 'Severe', 'Moderate', 'Minor', 'Unknown']);
-const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
-const r3 = (n) => Math.round(n * 1000) / 1000; // 0,001 asteen tarkkuus (noin 100 m) riittää varoitusalueille ja pienentää tiedostoa
-
-/** Tiivis, selaimelle sopiva muoto: sama kuin parseCapFeedin rivit, mutta pyöristetyin koordinaatein ja lyhennetyin tekstein. */
-function buildMirror(alerts, nowMs = Date.now()) {
-  const slim = (a) => ({
-    id: str(a.id, 120),
-    event: str(a.event, 120),
-    severity: a.severity,
-    color: str(a.color, 20),
-    headline: str(a.headline, 200),
-    description: str(a.description, 800),
-    instruction: str(a.instruction, 800),
-    onset: Number.isFinite(a.onset) ? a.onset : null,
-    expires: a.expires,
-    areas: a.areas.map((ar) => ({ desc: str(ar.desc, 120), polys: ar.polys.map((ring) => ring.map(([la, lo]) => [r3(la), r3(lo)])) })),
-  });
-  return {
-    v: MIRROR_VERSION,
-    source: 'alerts.fmi.fi',
-    fetchedAt: new Date(nowMs).toISOString(),
-    alerts: alerts
-      .filter((a) => Number.isFinite(a.expires) && a.expires > nowMs - 3600000 && a.areas.length)
-      .sort((a, b) => (RANK[b.severity] || 0) - (RANK[a.severity] || 0) || (a.onset || 0) - (b.onset || 0))
-      .slice(0, MAX_ALERTS) // vakavimmat säilyvät, jos varoituksia on poikkeuksellisen paljon
-      .map(slim),
-  };
-}
-
-function cleanRing(r) {
-  if (!Array.isArray(r) || r.length < 3 || r.length > MAX_RING) return null;
-  for (const p of r) {
-    // Suomi ja sen merialueet; muu kertoo rikkinäisestä tai väärästä aineistosta
-    if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number' || !(p[0] >= 50 && p[0] <= 75 && p[1] >= 10 && p[1] <= 40)) return null;
-  }
-  return r.map(([la, lo]) => [la, lo]);
-}
-
-const fmtStamp = (ms) => {
-  const t = stamp(ms);
-  return `${t.label} klo ${t.hour}`;
-};
-
-/**
- * Tarkistaa peilin ja palauttaa { ok:true, alerts, fetchedAt, note } tai { ok:false, reason }, kun peili on liian vanha.
- * Heittää, jos muoto ei täsmää. Aineisto ei ole luotettua: jokainen kenttä tarkistetaan ja rajataan, jotta rikkinäinen tiedosto ei kaada näkymää.
- */
-function parseMirror(data, nowMs = Date.now()) {
-  if (!data || typeof data !== 'object' || data.v !== MIRROR_VERSION || !Array.isArray(data.alerts)) throw new Error('Varoitukset: peilin muoto ei täsmää');
-  const at = Date.parse(data.fetchedAt);
-  if (!Number.isFinite(at)) throw new Error('Varoitukset: peilin aikaleima puuttuu');
-  if (nowMs - at > MIRROR_MAX_AGE) return { ok: false, reason: `peili on vanhentunut (päivitetty ${fmtStamp(at)})`, fetchedAt: at };
-  const alerts = [];
-  for (const a of data.alerts.slice(0, MAX_ALERTS)) {
-    if (!a || typeof a !== 'object' || typeof a.expires !== 'number' || !Number.isFinite(a.expires)) continue;
-    const areas = (Array.isArray(a.areas) ? a.areas : [])
-      .slice(0, MAX_AREAS)
-      .map((ar) => ({ desc: str(ar?.desc, 120), polys: (Array.isArray(ar?.polys) ? ar.polys : []).slice(0, MAX_POLYS).map(cleanRing).filter(Boolean) }))
-      .filter((ar) => ar.polys.length);
-    if (!areas.length) continue;
-    alerts.push({
-      id: str(a.id, 120),
-      event: str(a.event, 120),
-      severity: SEVERITIES.has(a.severity) ? a.severity : '',
-      color: str(a.color, 20),
-      headline: str(a.headline, 200),
-      description: str(a.description, 800),
-      instruction: str(a.instruction, 800),
-      onset: typeof a.onset === 'number' && Number.isFinite(a.onset) ? a.onset : 0,
-      expires: a.expires,
-      areas,
-    });
-  }
-  return { ok: true, alerts, fetchedAt: at, note: `${alerts.length} voimassa tai tulossa koko maassa, peili päivitetty ${fmtStamp(at)}` };
-}
-
-// ---------- Haku ----------
-
-/**
- * Hakee peilin ja palauttaa { ok:true, alerts, fetchedAt, note } (tai { ok:false, reason }, kun peili on vanhentunut).
- * Heittää verkko-, HTTP- ja rakennevirheistä (kutsuja suojaa ne sources.js:llä). Ei lisää omia otsikoita, joten CORS-esitarkistusta ei tarvita.
- */
-async function fetchWarnings({ fetchFn = defaultFetch, timeoutMs = 8000, signal = null, now = Date.now() } = {}) {
-  const opts = { timeoutMs, signal, label: 'Varoitukset' };
-  const text = (res) => {
-    if (!res.ok) throw Object.assign(new Error(res.status === 404 ? 'Varoitukset: peiliä ei löytynyt (GitHub Actions -ajo ei ole vielä luonut sitä)' : `Varoitukset: HTTP ${res.status}`), { status: res.status });
-    return res.text();
-  };
-  const body = await timedRequest(fetchFn, MIRROR_URL, {}, opts, text);
-  if (body.length > MAX_JSON) throw new Error('Varoitukset: peili on liian suuri');
-  let data;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    throw new Error('Varoitukset: peili ei ole luettavaa JSONia');
-  }
-  return parseMirror(data, now);
-}
-return { MIRROR_URL, FMI_WARNINGS_PAGE, parseXml, parseCapAlerts, parseCapFeed, inFinland, inPoly, warningsAt, whenText, officialRows, buildMirror, parseMirror, fetchWarnings };
-})();
-
 // ---- observations.js ----
 __m['observations'] = (() => {
 // observations.js: lähimmän Ilmatieteen laitoksen havaintoaseman mitattu lämpötila (avoin data, WFS-latauspalvelu, CC BY 4.0).
@@ -6736,6 +8324,8 @@ const { FI_CITIES, haversineKm } = __m['geo'];
 const { sunPosition } = __m['sun'];
 const { localNow, zonedToUtcMs, clamp } = __m['util'];
 const { parseCapFeed, buildMirror } = __m['warnings'];
+const { MODELS } = __m['models'];
+const { STATIONS, LEADS, SUMMARY_VERSION, HOUR_MS } = __m['validation'];
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -7017,6 +8607,94 @@ function syntheticObs({ lat, lon, nowMs = Date.now(), scenario = 'mixed' }) {
   return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:wml2="http://www.opengis.net/waterml/2.0" xmlns:target="http://xml.fmi.fi/namespace/om/atmosphericfeatures/1.1"><wfs:member><target:Location gml:id="loc-1"><gml:identifier codeSpace="http://xml.fmi.fi/namespace/stationcode/fmisid">100949</gml:identifier><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/name">Esimerkkiasema</gml:name></target:Location><gml:Point gml:id="p-1"><gml:pos>${(lat + 0.04).toFixed(5)} ${(lon - 0.03).toFixed(5)} </gml:pos></gml:Point><wml2:MeasurementTimeseries gml:id="obs-t2m">${pts}</wml2:MeasurementTimeseries></wfs:member></wfs:FeatureCollection>`;
 }
 
+/**
+ * Ennusteiden osuvuuden tiivistelmä (summary.json, haara validation-data) esimerkkitilaan: sama muoto kuin GitHub Actionsin laskema.
+ * days: kuinka monen päivän vertailudata on kertynyt (alle 14 päivää: sovellus kertoo vain, milloin mittaus alkoi).
+ */
+function syntheticValidation({ nowMs = Date.now(), days = 36 } = {}) {
+  const since = Math.floor((nowMs - days * 86400000) / HOUR_MS) * HOUR_MS;
+  const keys = [...MODELS.map((m) => m.key), 'blend'];
+  const mk = (lead, k, win) => {
+    const li = LEADS.findIndex(([x]) => x === lead);
+    const blend = k === 'blend';
+    const rand = rng(hashStr(k + lead));
+    const skill = blend ? 1 : 1.06 + rand() * 0.32; // yhdistelmä osuu esimerkissä hieman parhaita malleja paremmin
+    const n = Math.round([6, 18, 24, 25][li] * 10 * 4 * Math.min(days, win) * (k === 'dmi' ? 0.7 : 1));
+    const mae = [0.9, 1.15, 1.6, 2.05][li] * skill;
+    const wet = Math.round(n * 0.12);
+    const pod = Math.max(0.3, [0.82, 0.76, 0.68, 0.6][li] / skill);
+    const prec = Math.max(0.3, [0.78, 0.72, 0.64, 0.58][li] / skill);
+    const hits = Math.round(wet * pod);
+    const fa = Math.round(hits / prec - hits);
+    const err = (m, b) => ({ mae: +m.toFixed(2), bias: +b.toFixed(2), rmse: +(m * 1.28).toFixed(2), n, ...(blend ? {} : { blendMae: +[0.9, 1.15, 1.6, 2.05][li].toFixed(2) }) });
+    const hasPop = blend || ['ecmwf', 'icon', 'ukmo', 'gfs', 'gem'].includes(k);
+    return {
+      temp: err(mae, (rand() - 0.6) * 0.8),
+      wind: err(mae * 0.8, (rand() - 0.4) * 0.6),
+      precip: { pod: +(hits / wet).toFixed(3), far: +(fa / (hits + fa)).toFixed(3), precision: +(hits / (hits + fa)).toFixed(3), brier: hasPop ? +(0.06 + li * 0.012).toFixed(3) : null, n, hits, misses: wet - hits, falseAlarms: fa, correctNegatives: n - wet - fa, nBrier: hasPop ? n : 0 },
+    };
+  };
+  const buckets = (win) => Object.fromEntries(LEADS.map(([lead]) => [lead, Object.fromEntries(keys.map((k) => [k, mk(lead, k, win)]))]));
+  return {
+    v: SUMMARY_VERSION,
+    generatedAt: new Date(Math.floor(nowMs / HOUR_MS) * HOUR_MS - 2 * HOUR_MS).toISOString(),
+    since: new Date(since).toISOString(),
+    days,
+    runs: days * 4,
+    wetMm: 0.1,
+    leads: LEADS.map(([k]) => k),
+    series: keys,
+    stations: STATIONS.map((s) => ({ fmisid: s.fmisid, name: s.name, lat: s.lat, lon: s.lon })),
+    missing: { temp: 12, wind: 15, precip: 40 },
+    buckets: buckets(45),
+    last30: { from: new Date(Math.max(since, nowMs - 30 * 86400000)).toISOString(), days: Math.min(days, 30), missing: { temp: 8, wind: 10, precip: 25 }, buckets: buckets(30) },
+  };
+}
+
+/**
+ * Usean aseman tuntihavainnot WFS-muodossa (timevaluepair, kuten fmi::observations::weather::timevaluepair): yksi jäsen jokaista
+ * asemaa ja parametria kohden. Arvot tulevat samasta esimerkkisäästä kuin ennuste (ECMWF:n esimerkkisarja + pieni poikkeama).
+ */
+function syntheticObsSeries({ fmisids, startMs, endMs, scenario = 'mixed', nowMs = endMs }) {
+  const iso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z');
+  const ns = 'xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:om="http://www.opengis.net/om/2.0" xmlns:omso="http://inspire.ec.europa.eu/schemas/omso/3.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:sams="http://www.opengis.net/samplingSpatial/2.0" xmlns:sam="http://www.opengis.net/sampling/2.0" xmlns:wml2="http://www.opengis.net/waterml/2.0" xmlns:target="http://xml.fmi.fi/namespace/om/atmosphericfeatures/1.1"';
+  const t0 = Math.ceil(startMs / HOUR_MS) * HOUR_MS;
+  const members = [];
+  let k = 0;
+  for (const id of fmisids) {
+    const st = STATIONS.find((s) => s.fmisid === Number(id));
+    if (!st) continue;
+    const r = syntheticResponse({ lat: st.lat, lon: st.lon, modelId: 'ecmwf_ifs', nowMs, days: 3, scenario, unixtime: true });
+    const at = (ms, key, back = 0) => {
+      const i = r.hourly.time.indexOf(ms / 1000 - back * 3600);
+      return i >= 0 ? r.hourly[key][i] : null;
+    };
+    for (const param of ['t2m', 'ws_10min', 'r_1h']) {
+      k++;
+      const pts = [];
+      for (let ms = t0; ms <= endMs; ms += HOUR_MS) {
+        let v = null;
+        if (param === 't2m') v = at(ms, 'temperature_2m');
+        else if (param === 'ws_10min') v = at(ms, 'wind_speed_10m');
+        else v = at(ms, 'precipitation'); // Open-Meteon sade on jo tunnin lopussa kuten r_1h
+        if (v != null) v = param === 't2m' ? v + 0.4 * Math.sin(ms / 7e6 + k) : Math.max(0, v * (param === 'r_1h' ? 0.9 : 1.1));
+        // Yksi puuttuva tunti (NaN) kuten oikeassa aineistossa
+        const txt = v == null || (param === 't2m' && (ms / HOUR_MS) % 17 === 0) ? 'NaN' : v.toFixed(1);
+        pts.push(`<wml2:point><wml2:MeasurementTVP><wml2:time>${iso(ms)}</wml2:time><wml2:value>${txt}</wml2:value></wml2:MeasurementTVP></wml2:point>`);
+      }
+      members.push(
+        `<wfs:member><omso:PointTimeSeriesObservation gml:id="obs-obs-1-${k}"><om:phenomenonTime><gml:TimePeriod gml:id="time-${k}"><gml:beginPosition>${iso(t0)}</gml:beginPosition><gml:endPosition>${iso(endMs)}</gml:endPosition></gml:TimePeriod></om:phenomenonTime>` +
+          `<om:observedProperty xlink:href="https://opendata.fmi.fi/meta?observableProperty=observation&amp;param=${param}&amp;language=eng"/>` +
+          `<om:featureOfInterest><sams:SF_SpatialSamplingFeature gml:id="sampling-feature-${k}"><sam:sampledFeature><target:LocationCollection gml:id="sampled-target-${k}"><target:member><target:Location gml:id="obsloc-fmisid-${st.fmisid}-pos">` +
+          `<gml:identifier codeSpace="http://xml.fmi.fi/namespace/stationcode/fmisid">${st.fmisid}</gml:identifier><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/name">${st.name}</gml:name><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/geoid">-1</gml:name>` +
+          `</target:Location></target:member></target:LocationCollection></sam:sampledFeature><sams:shape><gml:Point gml:id="point-${k}" srsName="http://www.opengis.net/def/crs/EPSG/0/4258" srsDimension="2"><gml:name>${st.name}</gml:name><gml:pos>${st.lat.toFixed(5)} ${st.lon.toFixed(5)} </gml:pos></gml:Point></sams:shape></sams:SF_SpatialSamplingFeature></om:featureOfInterest>` +
+          `<om:result><wml2:MeasurementTimeseries gml:id="obs-obs-1-${k}-${param}">${pts.join('')}</wml2:MeasurementTimeseries></om:result></omso:PointTimeSeriesObservation></wfs:member>`,
+      );
+    }
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection timeStamp="${iso(nowMs)}" numberMatched="${members.length}" numberReturned="${members.length}" ${ns}>${members.join('')}</wfs:FeatureCollection>`;
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -7064,6 +8742,12 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       const now = nowMs ?? Date.now();
       return json(buildMirror(parseCapFeed(syntheticWarningsFeed({ nowMs: now, scenario })).alerts, now)); // sama muoto kuin GitHub Actionsin tekemä peili
     }
+    if (url.hostname === 'raw.githubusercontent.com' && url.pathname.includes('/validation-data/')) return json(syntheticValidation({ nowMs: nowMs ?? Date.now() }));
+    if (url.hostname === 'opendata.fmi.fi' && url.searchParams.getAll('fmisid').length) {
+      const end = Date.parse(url.searchParams.get('endtime') || '') || (nowMs ?? Date.now());
+      const start = Date.parse(url.searchParams.get('starttime') || '') || end - 30 * 3600000;
+      return new Response(syntheticObsSeries({ fmisids: url.searchParams.getAll('fmisid'), startMs: start, endMs: end, scenario, nowMs: nowMs ?? Date.now() }), { headers: { 'content-type': 'text/xml' } });
+    }
     if (url.hostname === 'opendata.fmi.fi') {
       const [la, lo] = (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);
       return new Response(syntheticObs({ lat: la, lon: lo, nowMs: nowMs ?? Date.now(), scenario }), { headers: { 'content-type': 'text/xml' } });
@@ -7088,424 +8772,7 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
     return json({ error: { message: 'Demo-tilassa ei ole yhteyttä tähän palveluun' } }, 403);
   };
 }
-return { syntheticMapWx, syntheticGrid, syntheticCurrent, syntheticRadarMaps, syntheticResponse, syntheticNowcast, syntheticAir, syntheticWarningsFeed, syntheticObs, makeDemoFetch };
-})();
-
-// ---- headline.js ----
-__m['headline'] = (() => {
-// headline.js: etusivun, tuntien, viikon ja varmuuden otsikot yhdestä paikasta.
-// Kaikki sadeajat lasketaan samoista sadejaksoista (wetSpans / rainSpansFrom), jotta eri näkymät kertovat saman ajan.
-// Puhtaita funktioita: ei DOMia, ei verkkoa.
-
-const { nowPosition, rainSpansFrom, wetSpans, confidence, modelSeries } = __m['blend'];
-const { outfit, slippery, ADVICE } = __m['advice'];
-const { fmtTemp, fmtNum, weekday, fmtDM, addDays, cap } = __m['util'];
-
-// ---------- Apuja ----------
-
-/** "07" -> "7": juoksevassa tekstissä tunnit ilman etunollaa ("klo 7"). */
-const H = (iso) => String(+iso.slice(11, 13));
-/** Jakson viimeisen märän tunnin jälkeinen tunti: sade loppuu "klo 16" kun viimeinen märkä tunti on 15. */
-const after = (iso) => String((+iso.slice(11, 13) + 1) % 24);
-/** "klo 16 asti" / "keskiyöhön asti" */
-const kloAsti = (h) => (h === '0' ? 'keskiyöhön' : `klo ${h}`);
-
-const ESS = { su: 'sunnuntaina', ma: 'maanantaina', ti: 'tiistaina', ke: 'keskiviikkona', to: 'torstaina', pe: 'perjantaina', la: 'lauantaina' };
-
-/** Päivä essiivissä: "tänään", "huomenna", "maanantaina". */
-function dayEss(date, today) {
-  if (date === today) return 'tänään';
-  if (date === addDays(today, 1)) return 'huomenna';
-  return ESS[weekday(date)];
-}
-
-/** Hetken nimi tekstissä: "klo 16", "huomenna klo 7", "yöllä klo 2", "ma klo 11". */
-function whenText(iso, today, nowHour = 12) {
-  const d = iso.slice(0, 10);
-  const h = +iso.slice(11, 13);
-  if (d === today) return `klo ${h}`;
-  if (d === addDays(today, 1)) return h === 0 ? 'keskiyöllä' : nowHour >= 18 && h < 6 ? `yöllä klo ${h}` : `huomenna klo ${h}`;
-  return `${weekday(d)} klo ${h}`;
-}
-
-const idxAt = (fc, date, hour) => fc.hours.findIndex((x) => x.t === `${date}T${String(hour).padStart(2, '0')}:00`);
-
-const KIND = {
-  rain: { word: 'Sade', now: 'Sataa nyt.', noun: 'sadetta' },
-  snow: { word: 'Lumisade', now: 'Sataa lunta.', noun: 'lunta' },
-  sleet: { word: 'Räntäsade', now: 'Sataa räntää.', noun: 'räntää' },
-};
-
-/** Tuulee sateen aikana niin kovaa, että sateenvarjo kääntyy. */
-function windyDuring(fc, s) {
-  let w = 0;
-  for (let i = s.start; i <= s.end; i++) w = Math.max(w, fc.hours[i]?.wind ?? 0);
-  return w >= ADVICE.umbrella.windy;
-}
-
-/** Toiminto rivin alkuun: mitä sade tarkoittaa käytännössä. */
-function actionLine(fc, s, now) {
-  if (s.kind === 'snow') return now ? 'Sataa lunta.' : s.pwin != null && s.pwin < 0.6 ? 'Lumikuuro mahdollinen.' : 'Lunta tulossa.';
-  if (s.kind === 'sleet') return now ? 'Sataa räntää.' : s.pwin != null && s.pwin < 0.6 ? 'Räntäkuuro mahdollinen.' : 'Räntää tulossa.';
-  if (windyDuring(fc, s)) return 'Sadetakki mukaan.';
-  return now || s.pwin == null || s.pwin >= 0.6 ? 'Sateenvarjo mukaan.' : 'Sateenvarjo varmuuden vuoksi.';
-}
-
-/** Kuinka pitkään sade jatkuu, kun sataa jo. */
-function untilLine(fc, s, today) {
-  const word = KIND[s.kind]?.word || 'Sade';
-  const len = s.end - s.start + 1;
-  if (len >= 20) return s.kind === 'snow' ? 'Lumisade jatkuu koko vuorokauden.' : `${word} jatkuu koko vuorokauden.`;
-  const endIso = fc.hours[Math.min(fc.hours.length - 1, s.end + 1)]?.t || fc.hours[s.end].t;
-  const d = endIso.slice(0, 10);
-  if (d === today || after(fc.hours[s.end].t) === '0') return `${word} jatkuu ${kloAsti(after(fc.hours[s.end].t))} asti.`;
-  if (d === addDays(today, 1)) return +endIso.slice(11, 13) <= 9 ? `${word} jatkuu huomisaamuun.` : `${word} jatkuu huomiseen klo ${H(endIso)} asti.`;
-  return `${word} jatkuu ${dayEss(d, today)} asti.`;
-}
-
-/** Sadejaksot, jotka osuvat väliin from..to (myös ennen väliä alkaneet). */
-function spansIn(fc, from, to) {
-  return wetSpans(fc, Math.max(0, from - 12), to).filter((s) => s.end >= from && s.start <= to);
-}
-
-/** Seuraava sade hetkestä fromIdx eteenpäin koko ennusteen ajalta, tai null. */
-function nextRain(fc, fromIdx) {
-  const last = fc.hours.length - 1;
-  if (fromIdx > last) return null;
-  return wetSpans(fc, fromIdx, last)[0] || null;
-}
-
-/** "Seuraava sade ma klo 11." tai "Ei sadetta lähipäivinä." */
-function nextRainLine(fc, fromIdx, today, nowHour = 12) {
-  const s = nextRain(fc, fromIdx);
-  if (!s) return 'Ei sadetta lähipäivinä.';
-  const noun = s.kind === 'snow' ? 'lumisade' : s.kind === 'sleet' ? 'räntäsade' : 'sade';
-  return `Seuraava ${noun} ${whenText(fc.hours[s.start].t, today, nowHour)}.`;
-}
-
-function slipperyLine(fc, from, to, today, nowHour) {
-  const sl = slippery(fc, from, to);
-  if (sl.level < 2) return '';
-  const a = fc.hours[sl.start].t;
-  const b = fc.hours[sl.end].t;
-  const prefix = a.slice(0, 10) === today ? '' : a.slice(0, 10) === addDays(today, 1) ? (nowHour >= 18 && +a.slice(11, 13) < 9 ? 'aamulla ' : 'huomenna ') : `${weekday(a.slice(0, 10))} `;
-  const range = sl.start === sl.end ? `klo ${H(a)}` : `klo ${H(a)}–${after(b)}`;
-  return `${sl.level === 3 ? 'Erittäin liukasta' : 'Liukasta'} ${prefix}${range}.`;
-}
-
-function gustLine(fc, from, to) {
-  let g = 0;
-  for (let i = from; i <= to; i++) g = Math.max(g, fc.hours[i]?.gust ?? 0);
-  return g >= ADVICE.gustChip ? `Puuskat jopa ${fmtNum(g)} m/s.` : '';
-}
-
-const coatLine = (o) => (o.ref >= 22 ? 'Takkia ei tarvita.' : `${cap(o.tier.short)}.`);
-
-// ---------- Etusivu ----------
-
-/** Tämän päivän tarkasteluväli: nyt … klo 22 (vähintään 6 tuntia). */
-function todayWindow(fc, nowMs) {
-  const { idx, local } = nowPosition(fc, nowMs);
-  const last = fc.hours.length - 1;
-  const e22 = idxAt(fc, local.date, 22);
-  return { from: idx, to: Math.min(last, Math.max(e22 >= 0 ? e22 : idx, idx + 6)), idx, local };
-}
-
-/** Huomisen päiväväli klo 7–21. null, jos ennuste ei ulotu huomiseen. */
-function tomorrowWindow(fc, nowMs) {
-  const { idx, local } = nowPosition(fc, nowMs);
-  const d = addDays(local.date, 1);
-  const a = idxAt(fc, d, 7);
-  let b = idxAt(fc, d, 21);
-  if (a < 0) return null;
-  if (b < 0) b = fc.hours.length - 1;
-  return { from: a, to: b, idx, local, date: d };
-}
-
-const ILL = { su: 'sunnuntaihin', ma: 'maanantaihin', ti: 'tiistaihin', ke: 'keskiviikkoon', to: 'torstaihin', pe: 'perjantaihin', la: 'lauantaihin' };
-
-/** "klo 16", yöllä "klo 2", huomenna "huomiseen klo 14": käytetään muodossa "Kuivaa … asti". */
-function untilWhen(iso, today, nowHour) {
-  const d = iso.slice(0, 10);
-  const h = +iso.slice(11, 13);
-  if (d === addDays(today, 1) && h === 0) return 'keskiyöhön';
-  if (d === today || (d === addDays(today, 1) && nowHour >= 18 && h < 9)) return `klo ${h}`;
-  if (d === addDays(today, 1)) return `huomiseen klo ${h}`;
-  return `${ILL[weekday(d)]} klo ${h}`;
-}
-
-/**
- * Etusivun otsikko. Kuivana päivänä ensin takki, sateella ensin sateenvarjo ja todellinen alkamis- tai loppumisaika.
- * day: 'today' | 'tomorrow'. nowcast: tutkaennusteen tulkinta (nowcast.js) tai null.
- * Palauttaa { l1, l2, small, wet, kicker, outfit }.
- */
-function homeHeadline(fc, nowMs, { day = 'today', sensitivity = 0, nowcast = null } = {}) {
-  if (day === 'tomorrow') {
-    const w = tomorrowWindow(fc, nowMs);
-    if (w) return tomorrowHeadline(fc, w, sensitivity);
-  }
-  const { from, to, idx, local } = todayWindow(fc, nowMs);
-  const today = local.date;
-  const hour = local.hour;
-  const o = outfit(fc, from, to, { sensitivity });
-  const spans = rainSpansFrom(fc, idx, 48);
-  const h0 = fc.hours[idx];
-  const nc = nowcast && nowcast.ok ? nowcast : null;
-  // Sataako nyt: tutka ratkaisee, kun se on käytettävissä. Muuten mallien yhteinen sade tällä tunnilla.
-  const cur = spans.find((s) => s.start <= idx);
-  const modelNow = h0.precip >= 0.2 && (h0.popAgree ?? 0) >= 0.5;
-  const wetNow = nc ? nc.state === 'wet' : Boolean(cur && modelNow);
-  const sl = slipperyLine(fc, from, to, today, hour);
-
-  if (wetNow) {
-    const s = cur || { start: idx, end: idx, kind: h0.snowShare >= 0.6 ? 'snow' : h0.snowShare >= 0.25 ? 'sleet' : 'rain', pwin: 1 };
-    let l2 = untilLine(fc, s, today);
-    if (nc && nc.endMin != null && nc.endMin <= 90) l2 = `${KIND[s.kind]?.word || 'Sade'} lakkaa noin ${nc.endMin} min kuluttua.`;
-    return { l1: actionLine(fc, s, true), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker: '', outfit: o };
-  }
-
-  // Tuleva sade tämän päivän välillä. Kun tutka sanoo "kuivaa nyt", mallin seuraavan tunnin sade ei riitä.
-  const soon = spans.find((s) => s.start <= to && (!nc || s.end > idx + 1));
-  const ncSoon = nc && nc.startMin != null && nc.startMin <= 120;
-  if (soon || ncSoon) {
-    const s = soon || { start: idx + 1, end: idx + 2, kind: 'rain', pwin: 0.7 };
-    const word = KIND[s.kind]?.word || 'Sade';
-    let l2;
-    if (ncSoon) {
-      l2 = nc.startMin < 60 ? `${word} alkaa noin ${Math.max(5, nc.startMin)} min kuluttua.` : `${word} alkaa noin klo ${clockOf(nowMs + nc.startMin * 60000, fc.tz)}.`;
-    } else if (s.start <= idx) {
-      l2 = `${s.kind === 'snow' ? 'Lumikuuroja' : s.kind === 'sleet' ? 'Räntäkuuroja' : 'Sadekuuroja'} mahdollisia ${kloAsti(after(fc.hours[s.end].t))} asti.`;
-    } else {
-      l2 = `${word} alkaa ${s.timingUncertain ? 'noin ' : ''}${whenText(fc.hours[s.start].t, today, hour)}.`;
-    }
-    return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker: '', outfit: o };
-  }
-
-  // Kuivaa koko tarkasteluvälin
-  const next = spans.find((s) => s.start > to) || nextRain(fc, to + 1);
-  const near = next && next.start - idx < 12;
-  const l2 = near ? `Kuivaa ${untilWhen(fc.hours[next.start].t, today, hour)} asti.` : hour >= 18 || hour < 5 ? 'Kuivaa koko yön.' : 'Kuivaa koko päivän.';
-  const small = sl || gustLine(fc, from, to) || (near ? '' : nextRainLine(fc, to + 1, today, hour));
-  return { l1: coatLine(o), l2, small, wet: false, kicker: '', outfit: o };
-}
-
-function clockOf(ms, tz) {
-  try {
-    return new Date(ms).toLocaleTimeString('fi-FI', { hour: 'numeric', minute: '2-digit', timeZone: tz }).replace(':', '.');
-  } catch {
-    return new Date(ms).toLocaleTimeString('fi-FI', { hour: 'numeric', minute: '2-digit' }).replace(':', '.');
-  }
-}
-
-function tomorrowHeadline(fc, w, sensitivity) {
-  const { from, to, date, local } = w;
-  const today = local.date;
-  const o = outfit(fc, from, to, { sensitivity });
-  const kicker = `Huomenna ${weekday(date)} ${fmtDM(date)}`;
-  const spans = spansIn(fc, from, to);
-  if (spans.length) {
-    const s = spans[0];
-    const word = KIND[s.kind]?.word || 'Sade';
-    const cover = Math.min(s.end, to) - Math.max(s.start, from) + 1;
-    let l2;
-    if (cover >= 10) l2 = s.kind === 'snow' ? 'Lunta koko päivän.' : s.kind === 'sleet' ? 'Räntää koko päivän.' : 'Sataa koko päivän.';
-    else if (s.start < from) l2 = `${cap(KIND[s.kind]?.noun || 'sadetta')} ${kloAsti(after(fc.hours[s.end].t))} asti.`;
-    else l2 = `${word} alkaa ${s.timingUncertain ? 'noin ' : ''}klo ${H(fc.hours[s.start].t)}.`;
-    const sl = slipperyLine(fc, from, to, date, 12);
-    return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker, outfit: o };
-  }
-  const small = slipperyLine(fc, from, to, date, 12) || gustLine(fc, from, to) || nextRainLine(fc, to + 1, today, 12);
-  return { l1: coatLine(o), l2: 'Kuivaa koko päivän.', small, wet: false, kicker, outfit: o };
-}
-
-/** Huomisen tiivis kuva etusivun sankarille: ylin, aamun lämpötila, päivän sää ja tuuli. */
-function tomorrowHero(fc, nowMs) {
-  const w = tomorrowWindow(fc, nowMs);
-  if (!w) return null;
-  const d = fc.days.find((x) => x.date === w.date);
-  if (!d) return null;
-  const morning = fc.hours[idxAt(fc, w.date, 7)] || fc.hours[w.from];
-  let wind = 0;
-  for (let i = w.from; i <= w.to; i++) wind = Math.max(wind, fc.hours[i].wind);
-  return { date: w.date, tmax: d.tmax, tmin: d.tmin, morning: morning.temp, sym: d.sym, wind, from: w.from, to: w.to };
-}
-
-// ---------- Tunnit ----------
-
-/** Tunnit-näkymän otsikko seuraavalle vuorokaudelle. */
-function hoursHeadline(fc, nowMs, nowcast = null) {
-  const { idx, local } = nowPosition(fc, nowMs);
-  const today = local.date;
-  const hour = local.hour;
-  const nc = nowcast && nowcast.ok ? nowcast : null;
-  // Tutka ratkaisee nykyhetken kuten etusivulla: kun se sanoo "ei sada nyt", kuluva tunti ei ole sadetta.
-  const s = rainSpansFrom(fc, nc && nc.state !== 'wet' ? idx + 1 : idx, 24)[0];
-  const endIso = (sp) => fc.hours[Math.min(fc.hours.length - 1, sp.end + 1)].t;
-  const close = s && s.start <= idx + 3 ? s : null; // mallin sade, joka osuu tutkan ajoitukseen
-  if (nc && nc.state === 'wet') {
-    const word = KIND[close?.kind]?.word || 'Sade';
-    let l2 = '';
-    if (nc.endMin != null && nc.endMin <= 90) l2 = `${word} lakkaa noin ${nc.endMin} min kuluttua.`;
-    else if (close) l2 = close.end - idx + 1 >= 24 ? `${word} jatkuu koko vuorokauden.` : `${word} lakkaa ${whenText(endIso(close), today, hour)}.`;
-    return [KIND[close?.kind]?.now || 'Sataa nyt.', l2];
-  }
-  if (nc && nc.startMin != null && nc.startMin <= 120) {
-    const word = KIND[close?.kind]?.word || 'Sade';
-    const noun = cap(KIND[close?.kind]?.noun || 'sadetta');
-    const l1 = nc.startMin < 60 ? `${word} alkaa noin ${Math.max(5, nc.startMin)} min kuluttua.` : `${word} alkaa noin klo ${clockOf(nowMs + nc.startMin * 60000, fc.tz)}.`;
-    let l2 = '';
-    if (close) l2 = close.end - idx + 1 >= 24 ? `${noun} koko vuorokauden.` : close.end - close.start + 1 >= 12 ? `${noun} pitkään.` : `${noun} ${untilWhen(endIso(close), today, hour)} asti.`;
-    return [l1, l2];
-  }
-  if (s && s.start <= idx) {
-    const word = KIND[s.kind]?.word || 'Sade';
-    const l2 = s.end - idx + 1 >= 24 ? `${word} jatkuu koko vuorokauden.` : `${word} lakkaa ${whenText(endIso(s), today, hour)}.`;
-    return [KIND[s.kind]?.now || 'Sataa nyt.', l2];
-  }
-  if (s) {
-    const noun = KIND[s.kind]?.noun || 'sadetta';
-    const l2 = s.end - s.start + 1 >= 12 ? `Sitten ${noun} pitkään.` : `Sitten ${noun} ${untilWhen(endIso(s), today, hour)} asti.`;
-    return [`Kuivaa ${untilWhen(fc.hours[s.start].t, today, hour)} asti.`, l2];
-  }
-  return ['Kuivaa koko vuorokauden.', nextRainLine(fc, idx + 24, today, hour)];
-}
-
-// ---------- Viikko ----------
-
-const isWetDay = (d) => /rain|drizzle|sleet|snow|thunder/.test(d.sym) || d.precip >= 1;
-const kindOfDay = (d) => (/snow/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
-
-/** Viikon otsikko: lämpötilan suunta ja sateet. days: fc.days (7 ensimmäistä). */
-function weekHeadline(days, today) {
-  const ds = days.slice(0, 7);
-  if (!ds.length) return ['', ''];
-  // Lämpötila
-  let t;
-  const firstMax = ds[0].tmax;
-  const thaw = ds.findIndex((d, i) => i > 0 && d.tmax >= 1);
-  const freeze = ds.findIndex((d, i) => i > 0 && d.tmax < -0.5);
-  if (firstMax < 0 && thaw > 0) t = `Pakkanen hellittää ${dayEss(ds[thaw].date, today)}.`;
-  else if (firstMax >= 1 && freeze > 0) t = `Pakkanen palaa ${dayEss(ds[freeze].date, today)}.`;
-  else {
-    const n = Math.min(2, ds.length);
-    const a = ds.slice(0, n).reduce((x, d) => x + d.tmax, 0) / n;
-    const b = ds.slice(-n).reduce((x, d) => x + d.tmax, 0) / n;
-    t = b - a >= 3 ? 'Viikon aikana lämpenee.' : a - b >= 3 ? 'Viikon aikana kylmenee.' : 'Lämpötila pysyy ennallaan.';
-  }
-  // Sade
-  const wet = ds.map((d, i) => ({ d, i })).filter((x) => isWetDay(x.d));
-  let r;
-  const nounOf = (d) => ({ rain: 'sadetta', snow: 'lunta', sleet: 'räntää' })[kindOfDay(d)];
-  if (!wet.length) r = 'Kuivaa koko viikon.';
-  else if (wet.length >= ds.length - 1) r = wet.filter((x) => kindOfDay(x.d) === 'snow').length > wet.length / 2 ? 'Lumisateita lähes koko viikon.' : 'Sateista lähes koko viikon.';
-  else if (wet.length === 1) r = `${cap(dayEss(wet[0].d.date, today))} ${nounOf(wet[0].d)}.`;
-  else {
-    const run = wet.every((x, k) => k === 0 || x.i === wet[k - 1].i + 1);
-    const lastIdx = ds.length - 1;
-    if (run && wet.at(-1).i === lastIdx && wet.length >= 3) r = `Sateinen jakso alkaa ${dayEss(wet[0].d.date, today)}.`;
-    else if (wet.length === 2) r = `${cap(nounOf(wet[0].d))} ${dayEss(wet[0].d.date, today)} ja ${dayEss(wet[1].d.date, today)}.`;
-    else {
-      const most = wet.reduce((m, x) => (x.d.precip > m.d.precip ? x : m), wet[0]);
-      r = `Sadetta useana päivänä, eniten ${dayEss(most.d.date, today)}.`;
-    }
-  }
-  return [t, r];
-}
-
-/** "Viikonloppuna: la −6…+1°, su +1…+4°, su sadetta." tai '' (ei viikonloppua näkyvissä tai on jo sunnuntai). */
-function weekendLine(days, today) {
-  const wd = weekday(today);
-  if (wd === 'su') return '';
-  const we = days.slice(0, 7).filter((d) => ['la', 'su'].includes(weekday(d.date)) && d.date >= today);
-  if (!we.length) return '';
-  const parts = we.map((d) => `${weekday(d.date)} ${fmtTemp(d.tmin)}…${fmtTemp(d.tmax)}`);
-  const wetDays = we.filter(isWetDay).map((d) => `${weekday(d.date)} ${({ rain: 'sadetta', snow: 'lunta', sleet: 'räntää' })[kindOfDay(d)]}`);
-  const label = wd === 'la' ? 'Viikonloppu' : 'Viikonloppuna';
-  return `${label}: ${[...parts, ...wetDays].join(', ')}.`;
-}
-
-/** Liukkaus päivälle: 0 = ei, 2 = liukasta, 3 = erittäin liukasta. */
-function daySlippery(fc, d) {
-  const { level } = slippery(fc, d.from, d.to);
-  return level >= 2 ? level : 0;
-}
-
-// ---------- Varmuus ----------
-
-// Mittari on mallien yksimielisyys, ei mitattu osuvuus: sanat kertovat sen, eivätkä lupaa luotettavuutta, jota ei ole verrattu havaintoihin.
-const WORD = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli' };
-const AGREE = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli vastasi' };
-
-/** Yhden mallin keskimääräinen poikkeama yhdistelmästä välillä from..to. null, jos mallilla ei ole dataa välille. */
-function modelDeviation(r, fc, from, to) {
-  const T = modelSeries(r, fc, 'temperature_2m');
-  if (!T) return null;
-  let n = 0;
-  let sum = 0;
-  for (let i = from; i <= to; i++) {
-    const v = T[i];
-    if (v == null) continue;
-    n++;
-    sum += v - fc.hours[i].temp;
-  }
-  return n >= Math.max(1, (to - from + 1) * 0.5) ? sum / n : null;
-}
-
-/** Varmuus yhdelle välille: sama mittari (confidence) kuin muualla sovelluksessa, helmet malleittain ja sateen ajoitus. */
-function certFor(fc, results, from, to, leadH) {
-  const len = to - from + 1;
-  const c = confidence(fc, from, len, leadH);
-  const pearls = (results || [])
-    .map((r, k) => ({ r, k }))
-    .filter(({ r }) => !r.skipped && !r.coverage)
-    .map(({ r, k }) => {
-      const dev = r.ok ? modelDeviation(r, fc, from, to) : null;
-      return { key: r.model.key, short: r.model.short || r.model.label, k, dev };
-    });
-  // Sateen alkamisaika vain, jos sade alkaa välin aikana (ei jo valmiiksi sataessa)
-  const span = wetSpans(fc, Math.max(0, from - 6), to).find((x) => x.end >= from && x.start <= to) || null;
-  let rain = '';
-  if (span && span.start > from) {
-    const noun = span.kind === 'snow' ? 'lumisade' : span.kind === 'sleet' ? 'räntäsade' : 'sade';
-    const at = (i) => (+fc.hours[i].t.slice(11, 13) === 0 ? 'keskiyöllä' : `klo ${H(fc.hours[i].t)}`);
-    const lo = span.startLo ?? span.start;
-    const hi = span.startHi ?? span.start;
-    if (hi - lo >= 2 && fc.hours[lo] && fc.hours[hi]) rain = `${noun} alkaa klo ${H(fc.hours[lo].t)}–${H(fc.hours[hi].t)} mallista riippuen`;
-    else rain = `${noun} alkaa ${at(span.start)}`;
-  }
-  const sd = c.avg;
-  const parts = [];
-  const temp = `lämpötilassa useimmat mallit ±${fmtNum(Math.max(0.1, sd), 1)}°`;
-  if (c.level === 'single') parts.push('vertailua ei voi tehdä');
-  else if (c.why === 'rain') parts.push(rain ? `ero sateen ajoituksessa: ${rain}` : 'ero sateen ajoituksessa', temp);
-  else if (c.why === 'wind') parts.push('ero tuulen voimakkuudessa', temp);
-  else {
-    parts.push(temp);
-    if (rain) parts.push(rain);
-  }
-  return { level: c.level, word: WORD[c.level], agree: AGREE[c.level], sd, why: c.why, pearls, rain, sub: parts.join(' · '), from, to };
-}
-
-/** Tänään (nyt … klo 22) ja huomenna (klo 6–22). results: mallien vastaukset (helmiä varten). */
-function certaintyInfo(fc, results, nowMs) {
-  const tw = todayWindow(fc, nowMs);
-  const today = certFor(fc, results, tw.from, tw.to, 0);
-  const d1 = addDays(tw.local.date, 1);
-  const a = idxAt(fc, d1, 6);
-  let b = idxAt(fc, d1, 22);
-  if (b < 0) b = fc.hours.length - 1;
-  const tomorrow = a >= 0 ? certFor(fc, results, a, b, Math.max(0, a - tw.idx)) : null;
-  const l1 = today.level === 'single' ? 'Vain yksi malli vastasi.' : `Tänään ${today.word}.`;
-  let l2 = '';
-  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level ? `Huomennakin ${tomorrow.word.replace(/^mallit /, '')}.` : `Huomenna ${tomorrow.word}.`;
-  return { today, tomorrow, l1, l2 };
-}
-
-/** Lyhyt varmuussana muualle (esim. tuntirivin lisätiedot). */
-function certaintyWord(level) {
-  return WORD[level] || '';
-}
-return { dayEss, whenText, nextRain, nextRainLine, todayWindow, tomorrowWindow, homeHeadline, tomorrowHero, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, certaintyWord };
+return { syntheticMapWx, syntheticGrid, syntheticCurrent, syntheticRadarMaps, syntheticResponse, syntheticNowcast, syntheticAir, syntheticWarningsFeed, syntheticObs, syntheticValidation, syntheticObsSeries, makeDemoFetch };
 })();
 
 // ---- icons.js ----
@@ -7843,6 +9110,8 @@ const { sunEvents, dayLengthMs } = __m['sun'];
 const { placeSubtitle } = __m['geo'];
 const { FAV_MAX } = __m['favorites'];
 const { hourAir, airWindow, grains } = __m['airquality'];
+const { accuracyInfo } = __m['validation'];
+const { bestTimes } = __m['activity'];
 
 const SVG = {
   locate: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
@@ -7876,6 +9145,9 @@ const GLYPH = {
   aurora: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c2-6 4-9 6-9s2 5 4 5 3-7 5-7 3 4 3 11"/></svg>',
   station: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 21h10M8.5 8a5 5 0 0 1 7 0M6 5.5a8.5 8.5 0 0 1 12 0"/></svg>',
   road: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3L4 21M16 3l4 18M12 4v3M12 10v4M12 17v3"/></svg>',
+  walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.5" r="1.8"/><path d="M12.5 8.5l-2 6 3 2.5V21M10.5 14.5L8.5 21M8.5 12l4-3.5 2 3.5 3 1"/></svg>',
+  run: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4.5" r="1.8"/><path d="M14 8.5l-3 5 4 2.5-1.5 5M11 13.5l-3.5 1-2.5 3.5M8 10.5l4.5-2 2.5 3.5 4 .5"/></svg>',
+  bike: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5l4-7.5h6l3 7.5M9.5 9l3 7.5h-7M8 6.5h3.5M15.5 9l-1.5-3.5h2.5"/></svg>',
 };
 
 /** "juuri nyt", "3 min sitten", "1 h 20 min sitten". */
@@ -8223,11 +9495,47 @@ function radarHtml({ raw, nc, nowMs, tz }) {
     <div class="radar-bars" aria-hidden="true">${bars}</div><div class="radar-ax" aria-hidden="true"><span>nyt</span><span>${esc(clock(nowMs + 60 * 60000))}</span><span>${esc(clock(nowMs + 120 * 60000))}</span></div></div>`;
 }
 
+// ---------- Parhaat ajat ----------
+
+const BT_WORD = { hyvä: 'hyvä', kohtalainen: 'kohtalainen', huono: 'ei hyvää aikaa' };
+const BT_CLS = { hyvä: 'v-good', kohtalainen: 'v-fair', huono: 'v-poor' };
+
+/**
+ * "Parhaat ajat": kävely, lenkki ja pyöräily vierekkäin (aika tai "ei hyvää aikaa"). Napautus avaa syyt ja varaukset
+ * lajin alle (aria-expanded + aria-controls). day: 'today' | 'tomorrow'. open: avattu laji (activity.js:n key) tai null.
+ * warnings: paikan viralliset varoitukset (warnings.js:n rivit), air: ilmanlaatu (airquality.js).
+ */
+function bestTimesHtml({ fc, nowMs, day = 'today', open = null, air = null, warnings = [] }) {
+  const bt = bestTimes(fc, nowMs, { day, air, warnings });
+  if (!bt.recs.some((r) => r.from >= 0)) return '';
+  const when = bt.day === 'tomorrow' ? 'huomenna' : 'tänään'; // illalla klo 22 jälkeen Tänään-näkymäkin kertoo huomisesta
+  const sr = (t) => `<span class="sr-only">${esc(t)}</span>`;
+  const chips = bt.recs.map((r) => {
+    const poor = r.verdict === 'huono';
+    const on = open === r.key;
+    const warn = r.warning ? `<i class="bt-wi" aria-hidden="true">${GLYPH.alert}</i>` : '';
+    // Nimi = näkyvä teksti + piiloteksti (WCAG 2.5.3); arvio näkyy myös sanana, ei vain värinä
+    return `<button class="bt-c ${BT_CLS[r.verdict]}" type="button" data-act="bt" data-i="${esc(r.key)}" aria-expanded="${on}" aria-controls="bt-${esc(r.key)}">
+      <span class="bt-ic">${GLYPH[r.key]}${warn}</span><span class="bt-n">${esc(r.label)}</span><span class="bt-t">${esc(poor ? BT_WORD.huono : r.time)}</span>${poor ? '' : `<span class="bt-v">${esc(BT_WORD[r.verdict])}</span>`}${r.warning ? sr(`, varoitus: ${r.warning.title}`) : ''}</button>`;
+  });
+  const panels = bt.recs.map((r) => {
+    const rows = [];
+    if (r.warning) rows.push(`<p class="bt-warn">${GLYPH.alert}<span><b>Ilmatieteen laitos:</b> ${esc(r.warning.text)}${r.warning.inWindow ? '' : ' (ei osu suositeltuun aikaan)'}</span></p>`);
+    rows.push(`<p class="bt-hl">${esc(r.headline)}</p>`);
+    if (r.reasons.length) rows.push(`<p class="bt-why">${esc(cap(r.reasons.join(', ')))}.</p>`);
+    for (const c of r.caveats) rows.push(`<p class="bt-cav">Huom: ${esc(c)}.</p>`);
+    if (r.note) rows.push(`<p class="bt-note">${esc(r.note)}</p>`);
+    if (r.alt) rows.push(`<p class="bt-note">Myös hyvä aika: ${esc(r.alt.time)}.</p>`);
+    return `<div class="bt-p" id="bt-${esc(r.key)}" role="region" aria-label="${esc(`${r.label}: perustelut`)}"${open === r.key ? '' : ' hidden'}>${rows.join('')}</div>`;
+  });
+  return `<section class="bt" aria-labelledby="bt-h"><h3 class="bt-h" id="bt-h">Parhaat ajat <span>${esc(when)}</span></h3><div class="bt-row">${chips.join('')}</div>${panels.join('')}</section>`;
+}
+
 /**
  * Tunnit-sivu: otsikko, Lista/Kaavio-valinta ja tuntilista kromipunoksen vieressä. Rivin napautus avaa lisätiedot paikallaan.
  * day 'tomorrow': huomisen tunnit klo 6–23. more: 48 tuntia 13 sijaan.
  */
-function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = false, view = 'list', radar = '', fetchedAt = 0, loading = false, obs = null, nowcast = null, air = null }) {
+function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = false, view = 'list', radar = '', fetchedAt = 0, loading = false, obs = null, nowcast = null, air = null, warnings = [], btOpen = null }) {
   const { idx, local } = nowPosition(fc, nowMs);
   let hs;
   let kick;
@@ -8273,7 +9581,8 @@ function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = false, vi
   flush();
   const moreBtn = day === 'tomorrow' ? '' : `<button class="more-btn" type="button" data-act="hours-more" aria-expanded="${more}">${more ? 'Näytä vähemmän' : 'Näytä 48 tuntia'}</button>`;
   const seg = `<div class="modebar hv-seg" role="group" aria-label="Näkymä"><button class="seg" type="button" data-act="hours-view" data-view="list" aria-pressed="${view !== 'chart'}">Lista</button><button class="seg" type="button" data-act="hours-view" data-view="chart" aria-pressed="${view === 'chart'}">Kaavio</button></div>`;
-  return `<p class="kick">${esc(kick)}</p><h2 class="hl"><b>${esc(l1)}</b> <span>${esc(l2)}</span></h2>${seg}${radar}
+  const best = bestTimesHtml({ fc, nowMs, day, open: btOpen, air, warnings });
+  return `<p class="kick">${esc(kick)}</p><h2 class="hl"><b>${esc(l1)}</b> <span>${esc(l2)}</span></h2>${seg}${radar}${best}
     ${view === 'chart' ? '<p class="hint">Liu\'uta sormea kaaviossa, niin näet tunnin tiedot.</p>' : `${dry ? '' : '<p class="hv-cap" aria-hidden="true">sateen todennäköisyys</p>'}<div class="hvs${dry ? ' dry' : ''}" id="strip">${rows.join('')}</div>${moreBtn}`}`;
 }
 
@@ -8374,7 +9683,20 @@ function pearlsHtml(c, label) {
 }
 
 /** Varmuus-sivu: otsikko, helmirypäät tänään ja huomenna, selityskortit, mallivertailu. */
-function certPageHtml({ fc, results, nowMs, obs = null }) {
+/** Mitattu osuvuus (validation.js): tulokset, kun dataa on kertynyt kaksi viikkoa, muuten lyhyt huomautus. Ilman tiivistelmää ei mitään. */
+function accuracyCardHtml(acc) {
+  let info = null;
+  try {
+    info = accuracyInfo(acc);
+  } catch {
+    return '';
+  }
+  if (!info) return '';
+  const body = info.state === 'ready' ? `${info.lines.map((l) => `<span>${esc(l)}</span>`).join('')}<small>${esc(info.foot)}</small>` : `<span>${esc(info.text)}</span>`;
+  return `<div class="glass cert-c acc"><b>SääÄlyn osuvuus</b>${body}</div>`;
+}
+
+function certPageHtml({ fc, results, nowMs, obs = null, acc = null }) {
   const ci = certaintyInfo(fc, results, nowMs);
   const card = (c, label) => `<div class="glass cert-c"><b>${esc(label)} · ${esc(c.agree)}</b><span>${esc(c.sub)}</span></div>`;
   let obsCard = '';
@@ -8390,7 +9712,8 @@ function certPageHtml({ fc, results, nowMs, obs = null }) {
     <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä yksimielisempiä mallit ovat. Yksimielisyys ei takaa osumaa: kun mallit ovat eri mieltä, kannattaa varautua useampaan vaihtoehtoon.</p>
     ${pearlsHtml(ci.today, 'Tänään')}${card(ci.today, 'Tänään')}
     ${obsCard}
-    ${ci.tomorrow ? pearlsHtml(ci.tomorrow, 'Huomenna') + card(ci.tomorrow, 'Huomenna') : ''}`;
+    ${ci.tomorrow ? pearlsHtml(ci.tomorrow, 'Huomenna') + card(ci.tomorrow, 'Huomenna') : ''}
+    ${accuracyCardHtml(acc)}`;
 }
 
 // ---------- Mallivertailu ----------
@@ -8664,7 +9987,7 @@ function chatEmptyHtml({ mode = 'internal', intro = null }) {
   const note = mode === 'internal' ? 'Vastaan sovelluksen keräämän säädatan perusteella. Kysy esimerkiksi sateesta, tuulesta, pukeutumisesta, ulkoilusta tai muun paikkakunnan säästä.' : 'Gemini vastaa sovelluksen keräämän säädatan perusteella. Kysy esimerkiksi pukeutumisesta, ulkoilusta tai muun paikkakunnan säästä.';
   return `${first}<p class="note center">${note}</p>`;
 }
-return { SVG, GLYPH, agoText, STALE_MIN, staleText, selLabel, placeHtml, sunLine, heroHtml, alertsHtml, verdictHtml, airPillsHtml, TRACK_HOURS, trackHtml, selectionLines, nightSpans, meteoHtml, radarHtml, hoursPageHtml, weekPageHtml, certPageHtml, modelsHtml, MODE_INFO, modeNote, modeSwitchHtml, favListHtml, favCurrentHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, welcomeHtml, aboutSheetHtml, CHAT_CHIPS, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml };
+return { SVG, GLYPH, agoText, STALE_MIN, staleText, selLabel, placeHtml, sunLine, heroHtml, alertsHtml, verdictHtml, airPillsHtml, TRACK_HOURS, trackHtml, selectionLines, nightSpans, meteoHtml, radarHtml, bestTimesHtml, hoursPageHtml, weekPageHtml, accuracyCardHtml, certPageHtml, modelsHtml, MODE_INFO, modeNote, modeSwitchHtml, favListHtml, favCurrentHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, welcomeHtml, aboutSheetHtml, CHAT_CHIPS, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml };
 })();
 
 // ---- cube.js ----
@@ -10082,8 +11405,9 @@ const { answerQuestion } = __m['answer'];
 const { verdict } = __m['advice'];
 const { fetchNowcast, summarizeNowcast, nowcastUrl } = __m['nowcast'];
 const { createGuard, runSource, memoryStorage, sourceLine } = __m['sources'];
-const { fetchWarnings, officialRows, inFinland, MIRROR_URL } = __m['warnings'];
+const { fetchWarnings, officialRows, warningsAt, inFinland, MIRROR_URL } = __m['warnings'];
 const { fetchObs } = __m['observations'];
+const { fetchAccuracy, VALIDATION_URL } = __m['validation'];
 const { fetchAir, airUrl, airWindow, airHighlights, airAlerts, airUsable, AIR_TTL } = __m['airquality'];
 const { makeDemoFetch } = __m['demo'];
 const { agoText, staleText, selLabel, placeHtml, favListHtml, favCurrentHtml, heroHtml, verdictHtml, alertsHtml, welcomeHtml, aboutSheetHtml, meteoHtml, selectionLines, hoursPageHtml, weekPageHtml, certPageHtml, radarHtml, trackHtml, modelsHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml, modeNote } = __m['views'];
@@ -10093,8 +11417,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.0.1';
-const BUILD = '250a1da5f9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.1.0';
+const BUILD = 'ace4ff987d'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -10163,6 +11487,7 @@ const state = {
   dayOpen: null, // Viikko-sivun päivä, jonka tunnit näytetään sen rivin alla
   page: 0, // näkyvä sivu: 0 koti, 1 tunnit, 2 viikko, 3 varmuus
   hourOpen: null, // Tunnit-sivun avattu tunti (lisätiedot rivin alla)
+  btOpen: null, // Tunnit-sivun Parhaat ajat: avattu laji (walk | run | bike) tai null
   hoursMore: false, // Tunnit-sivulla 48 tuntia 13 sijaan
   hoursView: store.str('hoursView', 'list') === 'chart' ? 'chart' : 'list',
   ai: { status: 'idle', text: '', error: '', fp: '' },
@@ -10185,6 +11510,7 @@ const state = {
   warn: { raw: null, at: 0 }, // koko maan CAP-varoitukset (warnings.js); oma alue valitaan piirrettäessä
   official: [], // viralliset varoitukset (warnings.js), jos saatavilla
   obs: { raw: null, key: '', at: 0 }, // lähimmän sääaseman havainto (observations.js), jos saatavilla
+  acc: { raw: null, at: 0 }, // ennusteiden mitattu osuvuus (validation.js), jos saatavilla; sama koko maalle
   air: restoreAir(), // ilmanlaatu, siitepöly ja UV (airquality.js), jos saatavilla: { raw, key, at }
 };
 
@@ -10380,8 +11706,33 @@ async function refreshObs({ ignoreAge = false } = {}) {
   }
   if (state.fc) {
     renderHours();
-    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()) }));
+    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
   }
+}
+
+const ACC_TTL = 3 * 3600000; // tiivistelmä päivittyy kuuden tunnin välein
+const ACC_MAX_AGE = 7 * 86400000; // tätä vanhempaa tiivistelmää ei näytetä: mittausajo on pysähtynyt
+let accBusy = false;
+
+/** Mitattu osuvuus, jos tiivistelmä on haettu eikä ole vanhentunut; null muuten (Varmuus-sivu ei silloin näytä korttia). */
+function currentAcc(now) {
+  const a = state.acc.raw;
+  return a && now - a.generatedAt < ACC_MAX_AGE ? a : null;
+}
+
+/** Hakee ennusteiden osuvuuden tiivistelmän (haara validation-data). Hiljainen lisälähde: virhe ei näy käyttäjälle. */
+async function refreshAccuracy({ ignoreAge = false } = {}) {
+  if (accBusy) return;
+  const now = nowMs();
+  if (!ignoreAge && state.acc.at && now - state.acc.at < ACC_TTL) return;
+  accBusy = true;
+  try {
+    const r = await runSource(sources, 'accuracy', () => fetchAccuracy({ fetchFn }), { now });
+    if ('value' in r) state.acc = { raw: r.value, at: now };
+  } finally {
+    accBusy = false;
+  }
+  if (state.fc) patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
 }
 
 let airBusy = false;
@@ -10435,6 +11786,17 @@ function currentOfficial(now) {
   if (!state.warn.raw || !p || !inFinland(p.lat, p.lon)) return [];
   try {
     return officialRows(state.warn.raw, p.lat, p.lon, now);
+  } catch {
+    return [];
+  }
+}
+
+/** Oman paikan viralliset varoitukset raakamuodossa (event, severity, onset, expires) Parhaille ajoille ja chatille. */
+function currentWarnings(now) {
+  const p = state.place;
+  if (!state.warn.raw || !p || !inFinland(p.lat, p.lon)) return [];
+  try {
+    return warningsAt(state.warn.raw, p.lat, p.lon, now);
   } catch {
     return [];
   }
@@ -10594,7 +11956,7 @@ function renderAll() {
   renderAdvice(fc, now);
   renderHours(now);
   renderWeek(now);
-  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now) }));
+  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
   const wasOpen = $('.models-d', el.models)?.open;
   if (patch('models', el.models, modelsHtml({ results: state.results, fc, nowMs: now })) && wasOpen) $('.models-d', el.models).open = true;
   sizeStage();
@@ -10607,7 +11969,7 @@ function renderHours(now = nowMs()) {
   const chart = state.hoursView === 'chart';
   const raw = state.nc.key === ncKey(state.place) ? state.nc.raw : null;
   const radar = state.vday === 'today' ? radarHtml({ raw, nc: state.nowcast, nowMs: now, tz: fc.tz }) : '';
-  patch('hourly', el.hourly, hoursPageHtml({ fc, nowMs: now, day: state.vday, open: state.hourOpen, more: state.hoursMore, view: state.hoursView, radar, fetchedAt: state.fetchedAt, loading: state.loading && state.manualLoad, obs: currentObs(now), nowcast: state.vday === 'today' ? state.nowcast : null, air: currentAir(now) }));
+  patch('hourly', el.hourly, hoursPageHtml({ fc, nowMs: now, day: state.vday, open: state.hourOpen, more: state.hoursMore, view: state.hoursView, radar, fetchedAt: state.fetchedAt, loading: state.loading && state.manualLoad, obs: currentObs(now), nowcast: state.vday === 'today' ? state.nowcast : null, air: currentAir(now), warnings: currentWarnings(now), btOpen: state.btOpen }));
   el.meteo.hidden = !chart;
   if (chart) renderMeteo(now);
 }
@@ -11066,6 +12428,7 @@ async function runLoad({ manual = false, signal } = {}) {
   void refreshWarnings({ ignoreAge: manual });
   void refreshObs({ ignoreAge: manual });
   void refreshAir({ ignoreAge: manual });
+  void refreshAccuracy();
 }
 
 // ---------- Paikka ----------
@@ -11218,7 +12581,7 @@ async function runAi({ force = false } = {}) {
   state.ai = { status: 'loading', text: '', error: '', fp };
   renderAi();
   try {
-    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
+    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), warnings: currentWarnings(nowMs()), accuracy: currentAcc(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
     if (mySeq !== aiSeq) return;
     aiCache.set(fp, text);
     if (aiCache.size > AI_CACHE_MAX) aiCache.delete(aiCache.keys().next().value); // vanhin pois (Map säilyttää lisäysjärjestyksen)
@@ -11251,6 +12614,7 @@ function tick() {
   void refreshWarnings();
   void refreshObs();
   void refreshAir();
+  void refreshAccuracy();
   validateSelection();
   renderAll();
   updateSky();
@@ -11274,7 +12638,7 @@ function sheetContent(kind) {
     return searchSheetHtml({ recent: state.recent, favs: state.favs, wx: state.favs.map((p) => favWxFor(p)), current: cur, place: state.place, isFav: favCheck, full: state.favs.length >= FAV_MAX });
   }
   if (kind === 'chat') return chatSheetHtml({ mode: aiMode(), hasKey: keyOn(), hasMessages: state.chat.length > 0 });
-  if (kind === 'about') return aboutSheetHtml({ version: VERSION, demo: DEMO, sources: ['nowcast', 'warnings', 'obs', 'air', 'radarmap', 'cloudmap'].map((id) => sourceLine(id, sources.status(id), nowMs())) });
+  if (kind === 'about') return aboutSheetHtml({ version: VERSION, demo: DEMO, sources: ['nowcast', 'warnings', 'obs', 'air', 'accuracy', 'radarmap', 'cloudmap'].map((id) => sourceLine(id, sources.status(id), nowMs())) });
   return settingsSheetHtml({ hasKey: keyOn(), mode: aiMode(), model: aiSettings.model(), refreshMin: state.refreshMin, models: state.models, demo: DEMO, sens: state.sens, anim: store.bool('anim', true) });
 }
 
@@ -11473,6 +12837,8 @@ async function internalAnswer(text) {
     sensitivity: state.sens,
     nowcast: currentNowcast(nowMs()),
     air: currentAir(nowMs()),
+    accuracy: currentAcc(nowMs()),
+    warnings: currentWarnings(nowMs()),
     geocode: (q) => searchPlaces(q, { fetchFn, count: 5 }),
     forecastFor,
     favorites: state.favs,
@@ -11511,7 +12877,7 @@ async function sendChat(text) {
   let why = '';
   if (mode !== 'internal' && state.fc) {
     try {
-      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), mode, runTool, fetchFn });
+      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), warnings: currentWarnings(nowMs()), accuracy: currentAcc(nowMs()), mode, runTool, fetchFn });
       msg = { role: 'assistant', text: out, src: mode === 'free' ? 'Gemini · sovelluksen data + yleistieto' : 'Gemini · data: sovelluksen säämallit' };
     } catch (e) {
       why = shortReason(e); // Gemini ei vastannut: vastataan sovelluksen omalla laskennalla ja kerrotaan syy
@@ -11746,6 +13112,14 @@ async function probeSources(push, p, t) {
   } else if ('value' in a) push(`  – Ilmanlaatu ja siitepöly: ${a.reason}`);
   else if (a.error) push(`  ✗ Ilmanlaatu ja siitepöly: ${await explainFetchError(a.error, airUrl(p.lat, p.lon))}`);
   else push(`  – Ilmanlaatu ja siitepöly: ohitettu (${a.skipped})`);
+  const tv = performance.now();
+  const v = await runSource(sources, 'accuracy', () => fetchAccuracy({ fetchFn }), { force: true, now: t });
+  const vms = Math.round(performance.now() - tv);
+  if (v.value) {
+    state.acc = { raw: v.value, at: t };
+    push(`  ✓ Ennusteiden osuvuus (GitHub, haara validation-data) ${vms} ms, ${v.value.note}, päivitetty ${new Date(v.value.generatedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC${currentAcc(t) ? '' : ' (vanhentunut, ei näytetä)'}`);
+  } else if (v.error) push(`  ✗ Ennusteiden osuvuus: ${await explainFetchError(v.error, VALIDATION_URL)}`);
+  else push(`  – Ennusteiden osuvuus: ohitettu (${v.skipped})`);
   if (!inFinland(p.lat, p.lon)) return push('  – Viralliset varoitukset: koskevat vain Suomea');
   const t1 = performance.now();
   const w = await runSource(sources, 'warnings', () => fetchWarnings({ fetchFn }), { force: true, now: t });
@@ -11873,6 +13247,11 @@ const ACTIONS = {
     state.hourOpen = state.hourOpen === iso ? null : iso;
     renderHours();
   },
+  bt: (t) => {
+    const k = t.dataset.i;
+    state.btOpen = state.btOpen === k ? null : k;
+    renderHours();
+  },
   'hours-more': () => {
     state.hoursMore = !state.hoursMore;
     renderHours();
@@ -11905,6 +13284,7 @@ const ACTIONS = {
     state.vday = d;
     state.sel = { type: 'now' };
     state.hourOpen = null;
+    state.btOpen = null;
     renderAll();
   },
   'ai-run': () => runAi({ force: true }),

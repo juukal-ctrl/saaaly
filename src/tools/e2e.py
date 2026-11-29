@@ -375,6 +375,42 @@ with sync_playwright() as pw:
         expect(page.locator('#hero .hero-chip')).to_have_count(0)
     check('tunnin valinta: Tunnit-rivi avautuu paikallaan, radan tunti näkyy sankarissa', t_hour)
 
+    def t_best():
+        goto_page(page, 1)
+        bt = page.locator('#pgHours .bt')
+        expect(bt).to_be_visible()
+        expect(bt.locator('.bt-h')).to_contain_text('Parhaat ajat tänään')
+        expect(bt.locator('[data-act=bt]')).to_have_count(3)
+        assert page.evaluate("document.querySelector('#pgHours .bt').compareDocumentPosition(document.querySelector('#strip')) & Node.DOCUMENT_POSITION_FOLLOWING"), 'Parhaat ajat ei ole tuntilistan yläpuolella'
+        for i, name in enumerate(('Kävely', 'Lenkki', 'Pyöräily')):
+            expect(bt.locator('[data-act=bt]').nth(i)).to_contain_text(name)
+            assert re.search(r'klo \d+–\d+|ei hyvää aikaa', bt.locator('[data-act=bt]').nth(i).inner_text()), 'aika tai "ei hyvää aikaa" puuttuu'
+        expect(page.locator('#bt-walk')).to_be_hidden()
+        page.click('[data-act=bt][data-i=walk]')
+        expect(page.locator('[data-act=bt][data-i=walk]')).to_have_attribute('aria-expanded', 'true')
+        expect(page.locator('#bt-walk')).to_be_visible()
+        expect(page.locator('#bt-walk .bt-hl')).to_contain_text('kävelylle')
+        # Näppäimistö: fokus säilyy uudelleenpiirrossa, ja Enter avaa toisen lajin (edellinen sulkeutuu)
+        page.focus('[data-act=bt][data-i=run]')
+        page.keyboard.press('Enter')
+        expect(page.locator('#bt-run')).to_be_visible()
+        expect(page.locator('#bt-walk')).to_be_hidden()
+        assert page.evaluate("document.activeElement.dataset.i") == 'run', 'fokus katosi'
+        page.keyboard.press('Enter')
+        expect(page.locator('#bt-run')).to_be_hidden()
+        # Huomenna-valinta vaihtaa päivän
+        page.click('#hdSeg [data-day=tomorrow]')
+        expect(page.locator('#pgHours .bt-h')).to_contain_text('Parhaat ajat huomenna')
+        page.click('#hdSeg [data-day=today]')
+        expect(page.locator('#pgHours .bt-h')).to_contain_text('Parhaat ajat tänään')
+        page.set_viewport_size({'width': 360, 'height': 800})
+        page.click('[data-act=bt][data-i=bike]')
+        assert page.evaluate('document.documentElement.scrollWidth') <= 360, 'Parhaat ajat aiheutti vaakavierityksen'
+        page.click('[data-act=bt][data-i=bike]')
+        page.set_viewport_size({'width': 412, 'height': 915})
+        goto_page(page, 0)
+    check('Tunnit: Parhaat ajat näkyy tuntilistan yllä, avautuu (myös näppäimistöllä) ja seuraa Tänään/Huomenna-valintaa', t_best)
+
     def t_layout():
         for w in (360, 412):
             page.set_viewport_size({'width': w, 'height': 800})

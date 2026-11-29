@@ -147,6 +147,9 @@ const STOP = new Set(
   ).split(' '),
 );
 
+// Lähteä-verbi: taivutusmuodot näyttävät ääkkösettä Lahden taivutuksilta (lähteä ~ Lahtea, lähden ~ Lahden)
+for (const w of 'lähteä lähden lähdet lähtee lähdemme lähdette lähtevät lähdetään lähtisin lähtisi lähtisikö lähteekö lähdetkö lähdemmekö lähdetäänkö lähtö lähtöä lähdössä'.split(' ')) STOP.add(w);
+
 for (const w of 'will would could can should does did are was were its the and for how what when where this that with you your please need needs going get gets feel feels like outside inside'.split(' ')) STOP.add(w);
 
 const isLexical = (w) => INTENT_RES.some(([, re]) => re.test(w)) || TIME_LEX.test(w) || STOP.has(w);

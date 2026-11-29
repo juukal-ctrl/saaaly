@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.0.1)
+# SääÄly – AI Weather (versio 1.1.0)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -17,9 +17,9 @@ Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käänn
 | Sivu | Mitä siinä on |
 |---|---|
 | **Koti** | Lämpötila, tuntuu kuin, sää, tuuli ja päivän alin ja ylin. Iso otsikko kertoo olennaisen: takki ja mihin asti on kuivaa, tai sateenvarjo ja milloin sade alkaa tai loppuu. Kromiradalla seuraavat 10 tuntia; tunnin napautus näyttää sen tiedot ylhäällä. Varoitukset ovat otsikon yläpuolella. Siitepöly, ilmanlaatu ja UV näkyvät pieninä pillereinä otsikon alla vain silloin, kun niillä on merkitystä. |
-| **Tunnit** | Tuntilista (13 tuntia, "Näytä 48 tuntia"). Rivin napautus avaa tuulen, puuskat, sateen, pilvisyyden, mallien eron, ilmanlaadun, UV:n ja siitepölyn (nyt-rivillä myös lähimmän sääaseman mittauksen). Kaavio-näkymässä sääkaavio 24 h / 48 h / 7 vrk. Kun sade on lähellä, tutkan sadekäyrä näyttää seuraavat 2 tuntia. |
+| **Tunnit** | **Parhaat ajat** kävelylle, lenkille ja pyöräilylle (napautus kertoo perustelut ja varaukset; viralliset varoitukset ensin). Tuntilista (13 tuntia, "Näytä 48 tuntia"). Rivin napautus avaa tuulen, puuskat, sateen, pilvisyyden, mallien eron, ilmanlaadun, UV:n ja siitepölyn (nyt-rivillä myös lähimmän sääaseman mittauksen). Kaavio-näkymässä sääkaavio 24 h / 48 h / 7 vrk. Kun sade on lähellä, tutkan sadekäyrä näyttää seuraavat 2 tuntia. |
 | **Viikko** | Seitsemän päivää, viikon suunta ja sadepäivät otsikossa, viikonlopun yhteenveto. Päivän napautus avaa sen tunnit ja kertoo tarvittaessa siitepölyn ja UV:n. |
-| **Varmuus** | Kuinka luotettava ennuste on tänään ja huomenna. Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Lisäksi mallivertailu ja lähimmän sääaseman havainto. |
+| **Varmuus** | Ovatko säämallit samaa mieltä tänään ja huomenna. Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. **SääÄlyn osuvuus**: kuinka hyvin ennusteet ovat osuneet sääasemien havaintoihin (näkyy, kun vertailudataa on kaksi viikkoa). Lisäksi mallivertailu ja lähimmän sääaseman havainto. |
 
 Yläpalkin **paikkapilleri** avaa paikkapaneelin: haku, oma sijainti ja enintään kahdeksan **suosikkipaikkaa** (tähti tallentaa, talo merkitsee kodin), joista jokaisesta näkyy nykyinen lämpötila. Äsken katsottu paikka avautuu heti. **Tänään / Huomenna** vaihtaa kotisivun ja Tunnit-sivun huomiseen. **Kysy SääÄlyltä** avaa chatin, ja sen vieressä oleva **karttapainike** avaa koko näytön kartan: **Tutka** (havaittu sade viimeiset 2 tuntia) ja **Pilvet** (pilvisyys ja sade seuraavan vuorokauden ajan). Kartta liikkuu sormella ja zoomautuu nipistämällä. Valikosta (☰) löytyvät päivitys, sijainti, pukeutumisen kylmänsietokyky, päivitysväli, taustan animaatio, tiedot ja lisäasetukset.
 
@@ -74,7 +74,7 @@ Sovellus ei käytä omaa palvelinta, mainoksia, analytiikkaa eikä seurantaa. Se
 | `api.bigdatacloud.net`, `nominatim.openstreetmap.org` | Paikan nimi sijainnista (jälkimmäinen varalla) | Koordinaatit |
 | `api.met.no` | Tutkaennuste (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
 | `opendata.fmi.fi` | Lähimmän sääaseman havainto (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
-| `raw.githubusercontent.com` | Viralliset varoitukset (valinnainen): repon haarassa `warnings-data` oleva peili Ilmatieteen laitoksen syötteestä | Ei sijaintia: koko maan varoitukset ladataan ja oma alue valitaan laitteella |
+| `raw.githubusercontent.com` | Viralliset varoitukset (valinnainen): repon haarassa `warnings-data` oleva peili Ilmatieteen laitoksen syötteestä. Ennusteiden osuvuus (valinnainen): haaran `validation-data` yhteenveto | Ei sijaintia: koko maan varoitukset ladataan ja oma alue valitaan laitteella |
 | `api.rainviewer.com`, `tilecache.rainviewer.com` | Tutkakartta (vain kun avaat kartan) | Kartan alue tiilinä (noin 150 km:n ruutuina), ei tarkkaa sijaintia |
 | `api.open-meteo.com` (monta pistettä) | Pilvi- ja sade-ennuste kartalla (vain kun avaat kartan) | Kartan alueen ruudukon pisteet |
 | `air-quality-api.open-meteo.com` | Ilmanlaatu, siitepöly ja UV (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
@@ -99,6 +99,15 @@ SääÄly on maksuton, mainokseton henkilökohtainen sovellus, ja nykyiset läht
 | Nominatim / OpenStreetMap (varalla) | Kohtuullinen käyttö (enintään 1 kutsu/s), ODbL | Maininta "© OpenStreetMap-tekijät" | Oma palvelin tai kaupallinen palvelu |
 | Gemini (valinnainen) | Käyttäjän oma avain ja Googlen ehdot | – | Sovelluksen oma sopimus Googlen kanssa |
 | Natural Earth (pohjakartta), Inter (fontti) | Public domain; SIL Open Font License | Fontin lisenssi mukana (`inter-OFL.txt`) | Sama |
+
+## Ennusteiden osuvuuden mittaus (GitHub Actions)
+
+Mallien yksimielisyys ei kerro, osuuko ennuste. Siksi ajo `.github/workflows/validate-forecasts.yml` tallentaa kuuden tunnin välein kymmenen Ilmatieteen laitoksen sääaseman paikalle (Helsinki Kaisaniemi, Turku, Tampere, Jyväskylä, Kuopio, Vaasa, Joensuu, Oulu, Rovaniemi, Utsjoki Kevo) jokaisen mallin ja SääÄlyn yhdistelmän ennusteen 72 tunniksi, ennen kuin sää on toteutunut. Ajo hakee myös asemien havainnot ja laskee osuvuuden (`src/js/validation.js`, keruu `src/tools/validate-collect.mjs`).
+
+- **Mittarit:** lämpötilalle ja tuulelle keskimääräinen virhe (MAE), harha (bias) ja RMSE; sateelle osumat, ohitukset ja väärät hälytykset (raja 0,1 mm/h) sekä todennäköisyyden Brier-pistemäärä. Kaikki ennusteen iän mukaan (0–6 h, 6–24 h, 24–48 h, 48–72 h) ja malleittain. Puuttuvat havainnot jätetään pois ja lasketaan erikseen.
+- **Tallennus:** haara `validation-data` (yksi commit, tehdään joka kerta uudelleen). Raakadata 45 päivältä, `summary.json` säilyttää yhteenvedon.
+- **Sovelluksessa:** Varmuus-sivun kortti näyttää tulokset, kun dataa on vähintään kaksi viikkoa. Prosenttilukuja luotettavuudesta ei näytetä.
+- **Mallien painot** (`src/js/models.js`) ovat yhä arvioita. Niitä kannattaa säätää vasta, kun vertailudataa on kertynyt useita viikkoja.
 
 ## Varoituspeili (GitHub Actions)
 
@@ -126,9 +135,9 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (292 kpl)
+node --test tests/*.test.js            # yksikkötestit (340 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
-python3 tools/e2e.py                   # selaintestit (55 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
+python3 tools/e2e.py                   # selaintestit (58 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
 cd .. && git add -A && git commit && git push
 ```
