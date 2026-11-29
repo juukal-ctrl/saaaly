@@ -505,10 +505,14 @@ function bindMeteo() {
     drag = false;
     // Tarkastuskohdan piirtäminen korvasi napautetun solmun, jolloin selaimen oma fokusointi (mousedown) osui irrotettuun solmuun ja poisti fokuksen.
     // Palautetaan fokus kaavioon vasta kun hiiri-/kosketustapahtumat on käsitelty, jotta nuolinäppäimet toimivat napautuksen jälkeen.
-    setTimeout(() => {
+    // Fokus heti (selain käsittelee näppäimet ennen ajastimia, joten pelkkä setTimeout ei ehdi ennen nopeaa nuolinäppäintä) ja varmuudeksi vielä
+    // tapahtumien jälkeen, jos jokin myöhempi käsittelijä siirsi sen.
+    const refocus = () => {
       const wrap = $('#mgWrap');
       if (wrap && document.activeElement !== wrap) wrap.focus({ preventScroll: true });
-    }, 0);
+    };
+    refocus();
+    setTimeout(refocus, 0);
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.target.id !== 'mgWrap') return;

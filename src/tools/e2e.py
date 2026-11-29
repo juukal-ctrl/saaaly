@@ -238,8 +238,9 @@ with sync_playwright() as pw:
         expect(page.locator('#mgRead')).to_contain_text('klo')
         n0 = int(page.get_attribute('#mgWrap', 'aria-valuenow'))
         assert 0 < n0 < 23, f'tarkastuskohta ei osunut keskelle: {n0}'
+        expect(page.locator('#mgWrap')).to_be_focused()  # napautus antaa kaaviolle fokuksen, jotta nuolinäppäimet toimivat
         page.keyboard.press('ArrowRight')
-        assert int(page.get_attribute('#mgWrap', 'aria-valuenow')) == n0 + 1, 'nuolinäppäin ei siirtänyt tarkastuskohtaa'
+        expect(page.locator('#mgWrap'), 'nuolinäppäin ei siirtänyt tarkastuskohtaa').to_have_attribute('aria-valuenow', str(n0 + 1))
         assert page.evaluate("document.activeElement.id") == 'mgWrap', 'fokus katosi uudelleenpiirrossa'
         page.keyboard.press('Escape')
         expect(page.locator('#mgRead')).to_contain_text('Seuraavat 24 tuntia')
@@ -253,7 +254,16 @@ with sync_playwright() as pw:
         page.locator('#meteo details summary').click()
         page.click('[data-act=hours-view][data-view=list]')
         goto_page(page, 0)
-    check('sääkaavio: näkyy, kosketus ja nuolinäppäimet tarkastavat kohdan, aikavälit vaihtuvat ja taulukko löytyy', t_meteo)
+    def t_meteo_safe():
+        # Epäonnistuessaan testi ei saa jättää kaavionäkymää päälle: seuraavat testit olettavat tuntilistan ja kotisivun
+        try:
+            t_meteo()
+        finally:
+            if page.locator('[data-act=hours-view][data-view=list][aria-pressed=false]').count():
+                goto_page(page, 1)
+                page.click('[data-act=hours-view][data-view=list]')
+            goto_page(page, 0)
+    check('sääkaavio: näkyy, kosketus ja nuolinäppäimet tarkastavat kohdan, aikavälit vaihtuvat ja taulukko löytyy', t_meteo_safe)
 
     def t_models():
         goto_page(page, 3)
