@@ -11,6 +11,7 @@ import { placeKey, haversineKm } from './geo.js';
 import { outfit, slipperyHours } from './advice.js';
 import { matchInflected, fold } from './gazetteer.js';
 import { airWindow, grains, POLLEN } from './airquality.js';
+import { recommend, activityOf } from './activity.js';
 
 // ---------- Apurit ----------
 
@@ -680,7 +681,43 @@ function hourScore(a, h) {
   return s;
 }
 
+/** Kävely, lenkki, pyöräily ja yleinen ulkoilu lasketaan activity.js:llä (sama tulos kuin Tunnit-sivun Parhaat ajat). */
+const ACTIVITY_IDS = new Set(['walk', 'run', 'bike', 'outside']);
+const VERDICT_RANK = { hyvä: 2, kohtalainen: 1, huono: 0 };
+
+function composeActivity(X, w, q) {
+  const { fc } = X;
+  const id = q.activity?.id || 'outside';
+  const opts = { activity: activityOf(id), air: X.air, warnings: X.warnings || [], to: id === 'outside' ? 'ulkoiluun' : undefined, dayWord: true };
+  const t = trim(w);
+  let rec;
+  if (!w.explicit) rec = recommend(fc, X.nowMs, { ...opts, day: 'today' }); // ei ajankohtaa: loppupäivä (illalla huominen)
+  else if (t.kind === 'days') {
+    // Jakson paras päivä: ensin arvio, sitten pisteet; tasapelissä aikaisempi
+    const recs = t.days.map((d) => recommend(fc, X.nowMs, { ...opts, range: { from: d.from, to: d.to, label: d.label } }));
+    rec = recs.reduce((m, r) => (VERDICT_RANK[r.verdict] * 1000 + r.score > VERDICT_RANK[m.verdict] * 1000 + m.score ? r : m));
+  } else rec = recommend(fc, X.nowMs, { ...opts, range: { from: t.from, to: t.to, label: w.label } });
+  if (rec.from < 0) return [`Ajanjaksolle (${w.label}) ei ole riittävästi ennustetunteja arvioon.`];
+  const out = [];
+  if (rec.warning) out.push(`**Ilmatieteen laitoksen varoitus:** ${rec.warning.text}.${rec.warning.inWindow ? '' : ' Suositeltu aika on varoituksen ulkopuolella.'}`);
+  const yesNo = !q.flags.askWhen && /(?:^| )(?:kannattaako|voiko|voinko|voisiko|voisinko|sopiiko|pääseekö|pääsenkö|ehtiikö|ehdinkö)(?: |$)/u.test(q.N);
+  const lead = { hyvä: 'Kyllä, keli sopii.', kohtalainen: 'Onnistuu, mutta keli on vain kohtalainen.', huono: 'Ei kovin hyvä ajankohta.' }[rec.verdict];
+  out.push(yesNo ? `**${lead}** ${rec.headline}` : `**${rec.headline}**`);
+  if (rec.reasons.length) out.push(`${cap(rec.reasons.join(', '))}.`);
+  if (rec.alt) out.push(`Toinen hyvä vaihtoehto: ${rec.alt.time}.`);
+  for (const c of rec.caveats) out.push(`Huomaa: ${c}.`);
+  if (rec.note) out.push(rec.note);
+  const a = rec.hours[0].i;
+  const b = rec.hours.at(-1).i;
+  const wet = wetSpans(fc, a, b).filter((s) => s.total >= 0.3 && (s.end < rec.from || s.start > rec.to));
+  if (wet.length) out.push(`Vältä ${spanText(X, wet[0].start, wet[0].end, refDateOf(X, w))}: silloin sataa.`);
+  out.score = rec.score / 10; // vertailu (composeCompareGeneric) käyttää asteikkoa 0–10
+  out.head = rec.headline;
+  return out;
+}
+
 function composeOutdoor(X, w, q) {
+  if (ACTIVITY_IDS.has(q.activity?.id || 'outside')) return composeActivity(X, w, q);
   const { fc } = X;
   const act = ACT[q.activity?.id] || ACT.outside;
   const t = trim(w);
@@ -1147,10 +1184,11 @@ const isCurrent = (p, cur) => Boolean(cur) && (lc(p.name) === lc(cur.name) || ha
 // ---------- Pääfunktio ----------
 
 /**
- * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air? }.
+ * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air?, warnings? }.
  * favorites: käyttäjän suosikkipaikat (favorites.js); niiden nimet ratkeavat ennen paikkahakua.
  * nowcast: tutkaennusteen tulkinta (nowcast.js summarizeNowcast), vain nykyiselle paikalle.
  * air: ilmanlaatu ja siitepöly (airquality.js parseAir) nykyiselle paikalle; muiden paikkojen ilma tulee forecastFor-funktion kentästä air.
+ * warnings: nykyisen paikan viralliset varoitukset (warnings.js warningsAt); Parhaat ajat -laskenta (activity.js) käyttää niitä.
  * Palauttaa { text, intents, place, last, understood }. last tallennetaan seuraavaa kysymystä varten.
  */
 export async function answerQuestion(text, ctx) {
@@ -1242,7 +1280,7 @@ export async function answerQuestion(text, ctx) {
       }
     }
     const used = cur ? ctx.place : place;
-    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null } });
+    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null, warnings: cur ? ctx.warnings || [] : [] } });
   }
 
   const qq = { ...q, activity, when };
@@ -1579,7 +1617,7 @@ function composeCompareGeneric(items, intent, q, nowMs) {
     } else if (intent === 'outdoor') {
       const lines = composeOutdoor(it.X, w, it.qv);
       v = lines.score ?? -99;
-      text = String(lines[0]).replace(/^Kyllä, sopii\. /, '');
+      text = lines.head ?? String(lines[0]).replace(/^Kyllä, sopii\. /, '');
     } else {
       v = f.tavg;
       text = trange(f.tmin, f.tmax);

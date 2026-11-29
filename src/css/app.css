@@ -3812,6 +3812,165 @@ body:not(.light) .th-start {
   color: var(--ink2);
 }
 
+/* Parhaat ajat (activity.js): kolme lajia vierekkäin, napautus avaa perustelut lajin alle */
+.bt {
+  margin: 0 0 12px;
+  padding: 10px 10px 10px;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--card-sh);
+}
+
+.bt-h {
+  margin: 2px 6px 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.bt-h span {
+  font-weight: 500;
+  color: var(--ink2);
+}
+
+.bt-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.bt-c {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 2px 7px;
+  border-radius: 18px;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.bt-c[aria-expanded='true'] {
+  background: var(--row-on);
+}
+
+.bt-ic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 3px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--v, var(--line));
+}
+
+.bt-ic svg,
+.bt-warn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bt-wi {
+  position: absolute;
+  right: -5px;
+  top: -4px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--dusk);
+  color: var(--night);
+}
+
+.bt-wi svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+.bt-c.v-good {
+  --v: var(--moss);
+}
+
+.bt-c.v-fair {
+  --v: var(--dusk);
+}
+
+.bt-c.v-poor {
+  --v: var(--ember);
+}
+
+.bt-n {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+
+.bt-t {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bt-c.v-poor .bt-t {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.bt-v {
+  font-size: 12px;
+  color: var(--ink2);
+}
+
+.bt-p {
+  margin: 8px 2px 2px;
+  padding: 10px 12px 4px;
+  border-radius: 16px;
+  background: var(--row-on);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.bt-p p {
+  margin: 0 0 6px;
+}
+
+.bt-hl {
+  font-weight: 700;
+}
+
+.bt-why,
+.bt-note {
+  color: var(--ink2);
+}
+
+.bt-cav {
+  color: var(--ink2);
+  font-style: italic;
+}
+
+.bt-warn {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.bt-warn svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--dusk);
+}
+
 #pgHours .meteo {
   margin: 0;
   padding: 0;

@@ -4,6 +4,7 @@
 import { store, defaultFetch, weekday, localNow } from './util.js';
 import { nowPosition, snapshot, modelRows, modelDaily, SYMBOLS } from './blend.js';
 import { hourAir, airWindow, POLLEN } from './airquality.js';
+import { bestTimes, compactTimes } from './activity.js';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_MODEL = 'gemini-flash-latest';
@@ -158,7 +159,7 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
  * Tiivis, koneluettava kuvaus ennusteesta tekoälylle. Kun results annetaan, mukaan tulevat myös
  * yksittäisten mallien omat luvut (nyt ja seuraavat päivät), jotta tekoäly voi kertoa, mitä mikin malli sanoo.
  */
-export function compactForecast(fc, nowMs, { hours = 48, results = null, air = null } = {}) {
+export function compactForecast(fc, nowMs, { hours = 48, results = null, air = null, warnings = [] } = {}) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
   const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
   const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(d.wind), SYMBOLS[d.sym]]);
@@ -177,6 +178,14 @@ export function compactForecast(fc, nowMs, { hours = 48, results = null, air = n
   };
   const ilma = airContext(fc, idx, hours, air);
   if (ilma) out.ilma = ilma;
+  // Parhaat ajat ulkoiluun (activity.js): samat ikkunat kuin Tunnit-sivulla, jotta Gemini ei laske omiaan
+  const today = bestTimes(fc, nowMs, { day: 'today', air, warnings });
+  const tomorrow = bestTimes(fc, nowMs, { day: 'tomorrow', air, warnings });
+  out.parhaat_ajat = {
+    selite: 'Sovelluksen laskemat parhaat 1–3 tunnin ajat (klo 6–22): arvio hyvä/kohtalainen/huono, aika, syyt ja varaukset. Käytä näitä, kun kysytään ulkoilun, lenkin, kävelyn tai pyöräilyn ajankohtaa.',
+    ...(today.day === 'today' ? { tanaan: compactTimes(today) } : {}), // klo 22 jälkeen tälle päivälle ei ole enää aikaa
+    huomenna: compactTimes(tomorrow),
+  };
   if (results?.length) {
     const blendNow = snapshot(fc, idx, frac).temp;
     out.mallit_nyt = modelRows(results, fc, idx, frac, blendNow).map((r) =>
@@ -237,7 +246,7 @@ const RULES_FREE = [
   '3. Jos data ei riitä vastaukseen, sano se.',
 ];
 
-export function systemPrompt({ place, fc, nowMs, results = null, air = null, mode = 'grounded' }) {
+export function systemPrompt({ place, fc, nowMs, results = null, air = null, warnings = [], mode = 'grounded' }) {
   const ln = localNow(nowMs, fc.tz);
   const rules = mode === 'free' ? RULES_FREE : RULES_GROUNDED;
   return [
@@ -250,7 +259,7 @@ export function systemPrompt({ place, fc, nowMs, results = null, air = null, mod
     'Jos käyttäjä kysyy muun paikkakunnan kuin nykyisen paikan säästä, hae data get_forecast-työkalulla.',
     '',
     'SÄÄDATA (JSON):',
-    JSON.stringify(compactForecast(fc, nowMs, { results, air })),
+    JSON.stringify(compactForecast(fc, nowMs, { results, air, warnings })),
   ].join('\n');
 }
 
@@ -273,7 +282,7 @@ export const TOOLS = [
 // ---------- Selitys ja chat ----------
 
 /** Selittää sään valitulle ajankohdalle. selection: { type:'now'|'hour'|'day', label } */
-export async function explain({ fc, place, nowMs, selection, results = null, air = null, mode = 'grounded', fetchFn = defaultFetch, signal }) {
+export async function explain({ fc, place, nowMs, selection, results = null, air = null, warnings = [], mode = 'grounded', fetchFn = defaultFetch, signal }) {
   const key = aiSettings.key();
   const target =
     selection.type === 'now'
@@ -282,7 +291,7 @@ export async function explain({ fc, place, nowMs, selection, results = null, air
         ? `tunti ${selection.label}`
         : `päivä ${selection.label}`;
   const ask = `Selitä sää ajankohdalle: ${target}. Kerro, mitä on tulossa ja mikä sen todennäköisesti aiheuttaa, jos data antaa siihen aihetta. Lopuksi yksi käytännön vinkki. Enintään 90 sanaa.`;
-  const system = systemPrompt({ place, fc, nowMs, results, air, mode: mode === 'free' ? 'free' : 'grounded' });
+  const system = systemPrompt({ place, fc, nowMs, results, air, warnings, mode: mode === 'free' ? 'free' : 'grounded' });
   return withModelHeal(
     async (model) => textOf(await generate({ key, model, system, contents: [{ role: 'user', parts: [{ text: ask }] }], temperature: 0.4, fetchFn, signal })),
     { key, fetchFn },
@@ -293,9 +302,9 @@ export async function explain({ fc, place, nowMs, selection, results = null, air
  * Keskustelu. history: [{role:'user'|'assistant', text}], viimeinen on käyttäjän.
  * runTool(name, args) palauttaa tavallisen objektin (esim. paikan ennuste).
  */
-export async function chat({ fc, place, nowMs, history, results = null, air = null, mode = 'grounded', runTool, fetchFn = defaultFetch, signal, maxSteps = 4 }) {
+export async function chat({ fc, place, nowMs, history, results = null, air = null, warnings = [], mode = 'grounded', runTool, fetchFn = defaultFetch, signal, maxSteps = 4 }) {
   const key = aiSettings.key();
-  const system = systemPrompt({ place, fc, nowMs, results, air, mode: mode === 'free' ? 'free' : 'grounded' });
+  const system = systemPrompt({ place, fc, nowMs, results, air, warnings, mode: mode === 'free' ? 'free' : 'grounded' });
   const contents = history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] }));
   let tools = runTool ? TOOLS : undefined;
 

@@ -14,7 +14,7 @@ import { answerQuestion } from './answer.js';
 import { verdict } from './advice.js';
 import { fetchNowcast, summarizeNowcast, nowcastUrl } from './nowcast.js';
 import { createGuard, runSource, memoryStorage, sourceLine } from './sources.js';
-import { fetchWarnings, officialRows, inFinland, MIRROR_URL } from './warnings.js';
+import { fetchWarnings, officialRows, warningsAt, inFinland, MIRROR_URL } from './warnings.js';
 import { fetchObs } from './observations.js';
 import { fetchAir, airUrl, airWindow, airHighlights, airAlerts, airUsable, AIR_TTL } from './airquality.js';
 import { makeDemoFetch } from './demo.js';
@@ -95,6 +95,7 @@ const state = {
   dayOpen: null, // Viikko-sivun päivä, jonka tunnit näytetään sen rivin alla
   page: 0, // näkyvä sivu: 0 koti, 1 tunnit, 2 viikko, 3 varmuus
   hourOpen: null, // Tunnit-sivun avattu tunti (lisätiedot rivin alla)
+  btOpen: null, // Tunnit-sivun Parhaat ajat: avattu laji (walk | run | bike) tai null
   hoursMore: false, // Tunnit-sivulla 48 tuntia 13 sijaan
   hoursView: store.str('hoursView', 'list') === 'chart' ? 'chart' : 'list',
   ai: { status: 'idle', text: '', error: '', fp: '' },
@@ -372,6 +373,17 @@ function currentOfficial(now) {
   }
 }
 
+/** Oman paikan viralliset varoitukset raakamuodossa (event, severity, onset, expires) Parhaille ajoille ja chatille. */
+function currentWarnings(now) {
+  const p = state.place;
+  if (!state.warn.raw || !p || !inFinland(p.lat, p.lon)) return [];
+  try {
+    return warningsAt(state.warn.raw, p.lat, p.lon, now);
+  } catch {
+    return [];
+  }
+}
+
 /** Onko virallisten varoitusten tila tiedossa? 'unknown' = niitä ei voitu tarkistaa (haku epäonnistui, peili vanhentunut tai laite offline). */
 function officialState(now) {
   const p = state.place;
@@ -539,7 +551,7 @@ function renderHours(now = nowMs()) {
   const chart = state.hoursView === 'chart';
   const raw = state.nc.key === ncKey(state.place) ? state.nc.raw : null;
   const radar = state.vday === 'today' ? radarHtml({ raw, nc: state.nowcast, nowMs: now, tz: fc.tz }) : '';
-  patch('hourly', el.hourly, hoursPageHtml({ fc, nowMs: now, day: state.vday, open: state.hourOpen, more: state.hoursMore, view: state.hoursView, radar, fetchedAt: state.fetchedAt, loading: state.loading && state.manualLoad, obs: currentObs(now), nowcast: state.vday === 'today' ? state.nowcast : null, air: currentAir(now) }));
+  patch('hourly', el.hourly, hoursPageHtml({ fc, nowMs: now, day: state.vday, open: state.hourOpen, more: state.hoursMore, view: state.hoursView, radar, fetchedAt: state.fetchedAt, loading: state.loading && state.manualLoad, obs: currentObs(now), nowcast: state.vday === 'today' ? state.nowcast : null, air: currentAir(now), warnings: currentWarnings(now), btOpen: state.btOpen }));
   el.meteo.hidden = !chart;
   if (chart) renderMeteo(now);
 }
@@ -1150,7 +1162,7 @@ async function runAi({ force = false } = {}) {
   state.ai = { status: 'loading', text: '', error: '', fp };
   renderAi();
   try {
-    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
+    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), warnings: currentWarnings(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
     if (mySeq !== aiSeq) return;
     aiCache.set(fp, text);
     if (aiCache.size > AI_CACHE_MAX) aiCache.delete(aiCache.keys().next().value); // vanhin pois (Map säilyttää lisäysjärjestyksen)
@@ -1405,6 +1417,7 @@ async function internalAnswer(text) {
     sensitivity: state.sens,
     nowcast: currentNowcast(nowMs()),
     air: currentAir(nowMs()),
+    warnings: currentWarnings(nowMs()),
     geocode: (q) => searchPlaces(q, { fetchFn, count: 5 }),
     forecastFor,
     favorites: state.favs,
@@ -1443,7 +1456,7 @@ async function sendChat(text) {
   let why = '';
   if (mode !== 'internal' && state.fc) {
     try {
-      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), mode, runTool, fetchFn });
+      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), warnings: currentWarnings(nowMs()), mode, runTool, fetchFn });
       msg = { role: 'assistant', text: out, src: mode === 'free' ? 'Gemini · sovelluksen data + yleistieto' : 'Gemini · data: sovelluksen säämallit' };
     } catch (e) {
       why = shortReason(e); // Gemini ei vastannut: vastataan sovelluksen omalla laskennalla ja kerrotaan syy
@@ -1805,6 +1818,11 @@ const ACTIONS = {
     state.hourOpen = state.hourOpen === iso ? null : iso;
     renderHours();
   },
+  bt: (t) => {
+    const k = t.dataset.i;
+    state.btOpen = state.btOpen === k ? null : k;
+    renderHours();
+  },
   'hours-more': () => {
     state.hoursMore = !state.hoursMore;
     renderHours();
@@ -1837,6 +1855,7 @@ const ACTIONS = {
     state.vday = d;
     state.sel = { type: 'now' };
     state.hourOpen = null;
+    state.btOpen = null;
     renderAll();
   },
   'ai-run': () => runAi({ force: true }),

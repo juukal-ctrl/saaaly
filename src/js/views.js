@@ -10,6 +10,7 @@ import { sunEvents, dayLengthMs } from './sun.js';
 import { placeSubtitle } from './geo.js';
 import { FAV_MAX } from './favorites.js';
 import { hourAir, airWindow, grains } from './airquality.js';
+import { bestTimes } from './activity.js';
 
 export const SVG = {
   locate: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
@@ -43,6 +44,9 @@ export const GLYPH = {
   aurora: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c2-6 4-9 6-9s2 5 4 5 3-7 5-7 3 4 3 11"/></svg>',
   station: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 21h10M8.5 8a5 5 0 0 1 7 0M6 5.5a8.5 8.5 0 0 1 12 0"/></svg>',
   road: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3L4 21M16 3l4 18M12 4v3M12 10v4M12 17v3"/></svg>',
+  walk: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.5" r="1.8"/><path d="M12.5 8.5l-2 6 3 2.5V21M10.5 14.5L8.5 21M8.5 12l4-3.5 2 3.5 3 1"/></svg>',
+  run: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4.5" r="1.8"/><path d="M14 8.5l-3 5 4 2.5-1.5 5M11 13.5l-3.5 1-2.5 3.5M8 10.5l4.5-2 2.5 3.5 4 .5"/></svg>',
+  bike: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5l4-7.5h6l3 7.5M9.5 9l3 7.5h-7M8 6.5h3.5M15.5 9l-1.5-3.5h2.5"/></svg>',
 };
 
 /** "juuri nyt", "3 min sitten", "1 h 20 min sitten". */
@@ -390,11 +394,47 @@ export function radarHtml({ raw, nc, nowMs, tz }) {
     <div class="radar-bars" aria-hidden="true">${bars}</div><div class="radar-ax" aria-hidden="true"><span>nyt</span><span>${esc(clock(nowMs + 60 * 60000))}</span><span>${esc(clock(nowMs + 120 * 60000))}</span></div></div>`;
 }
 
+// ---------- Parhaat ajat ----------
+
+const BT_WORD = { hyvä: 'hyvä', kohtalainen: 'kohtalainen', huono: 'ei hyvää aikaa' };
+const BT_CLS = { hyvä: 'v-good', kohtalainen: 'v-fair', huono: 'v-poor' };
+
+/**
+ * "Parhaat ajat": kävely, lenkki ja pyöräily vierekkäin (aika tai "ei hyvää aikaa"). Napautus avaa syyt ja varaukset
+ * lajin alle (aria-expanded + aria-controls). day: 'today' | 'tomorrow'. open: avattu laji (activity.js:n key) tai null.
+ * warnings: paikan viralliset varoitukset (warnings.js:n rivit), air: ilmanlaatu (airquality.js).
+ */
+export function bestTimesHtml({ fc, nowMs, day = 'today', open = null, air = null, warnings = [] }) {
+  const bt = bestTimes(fc, nowMs, { day, air, warnings });
+  if (!bt.recs.some((r) => r.from >= 0)) return '';
+  const when = bt.day === 'tomorrow' ? 'huomenna' : 'tänään'; // illalla klo 22 jälkeen Tänään-näkymäkin kertoo huomisesta
+  const sr = (t) => `<span class="sr-only">${esc(t)}</span>`;
+  const chips = bt.recs.map((r) => {
+    const poor = r.verdict === 'huono';
+    const on = open === r.key;
+    const warn = r.warning ? `<i class="bt-wi" aria-hidden="true">${GLYPH.alert}</i>` : '';
+    // Nimi = näkyvä teksti + piiloteksti (WCAG 2.5.3); arvio näkyy myös sanana, ei vain värinä
+    return `<button class="bt-c ${BT_CLS[r.verdict]}" type="button" data-act="bt" data-i="${esc(r.key)}" aria-expanded="${on}" aria-controls="bt-${esc(r.key)}">
+      <span class="bt-ic">${GLYPH[r.key]}${warn}</span><span class="bt-n">${esc(r.label)}</span><span class="bt-t">${esc(poor ? BT_WORD.huono : r.time)}</span>${poor ? '' : `<span class="bt-v">${esc(BT_WORD[r.verdict])}</span>`}${r.warning ? sr(`, varoitus: ${r.warning.title}`) : ''}</button>`;
+  });
+  const panels = bt.recs.map((r) => {
+    const rows = [];
+    if (r.warning) rows.push(`<p class="bt-warn">${GLYPH.alert}<span><b>Ilmatieteen laitos:</b> ${esc(r.warning.text)}${r.warning.inWindow ? '' : ' (ei osu suositeltuun aikaan)'}</span></p>`);
+    rows.push(`<p class="bt-hl">${esc(r.headline)}</p>`);
+    if (r.reasons.length) rows.push(`<p class="bt-why">${esc(cap(r.reasons.join(', ')))}.</p>`);
+    for (const c of r.caveats) rows.push(`<p class="bt-cav">Huom: ${esc(c)}.</p>`);
+    if (r.note) rows.push(`<p class="bt-note">${esc(r.note)}</p>`);
+    if (r.alt) rows.push(`<p class="bt-note">Myös hyvä aika: ${esc(r.alt.time)}.</p>`);
+    return `<div class="bt-p" id="bt-${esc(r.key)}" role="region" aria-label="${esc(`${r.label}: perustelut`)}"${open === r.key ? '' : ' hidden'}>${rows.join('')}</div>`;
+  });
+  return `<section class="bt" aria-labelledby="bt-h"><h3 class="bt-h" id="bt-h">Parhaat ajat <span>${esc(when)}</span></h3><div class="bt-row">${chips.join('')}</div>${panels.join('')}</section>`;
+}
+
 /**
  * Tunnit-sivu: otsikko, Lista/Kaavio-valinta ja tuntilista kromipunoksen vieressä. Rivin napautus avaa lisätiedot paikallaan.
  * day 'tomorrow': huomisen tunnit klo 6–23. more: 48 tuntia 13 sijaan.
  */
-export function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = false, view = 'list', radar = '', fetchedAt = 0, loading = false, obs = null, nowcast = null, air = null }) {
+export function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = false, view = 'list', radar = '', fetchedAt = 0, loading = false, obs = null, nowcast = null, air = null, warnings = [], btOpen = null }) {
   const { idx, local } = nowPosition(fc, nowMs);
   let hs;
   let kick;
@@ -440,7 +480,8 @@ export function hoursPageHtml({ fc, nowMs, day = 'today', open = null, more = fa
   flush();
   const moreBtn = day === 'tomorrow' ? '' : `<button class="more-btn" type="button" data-act="hours-more" aria-expanded="${more}">${more ? 'Näytä vähemmän' : 'Näytä 48 tuntia'}</button>`;
   const seg = `<div class="modebar hv-seg" role="group" aria-label="Näkymä"><button class="seg" type="button" data-act="hours-view" data-view="list" aria-pressed="${view !== 'chart'}">Lista</button><button class="seg" type="button" data-act="hours-view" data-view="chart" aria-pressed="${view === 'chart'}">Kaavio</button></div>`;
-  return `<p class="kick">${esc(kick)}</p><h2 class="hl"><b>${esc(l1)}</b> <span>${esc(l2)}</span></h2>${seg}${radar}
+  const best = bestTimesHtml({ fc, nowMs, day, open: btOpen, air, warnings });
+  return `<p class="kick">${esc(kick)}</p><h2 class="hl"><b>${esc(l1)}</b> <span>${esc(l2)}</span></h2>${seg}${radar}${best}
     ${view === 'chart' ? '<p class="hint">Liu\'uta sormea kaaviossa, niin näet tunnin tiedot.</p>' : `${dry ? '' : '<p class="hv-cap" aria-hidden="true">sateen todennäköisyys</p>'}<div class="hvs${dry ? ' dry' : ''}" id="strip">${rows.join('')}</div>${moreBtn}`}`;
 }
 
