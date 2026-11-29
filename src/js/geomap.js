@@ -97,8 +97,8 @@ export function radarTileUrl(host, path, t) {
   return `${host}${path}/256/${t.z}/${t.x}/${t.y}/2/1_0.png`;
 }
 
-/** Tutkan kehykset: joka toinen 10 minuutin kehys (20 min välein) uusimmasta taaksepäin, vanhin ensin. */
-export function pickFrames(past, step = 2, max = 7) {
+/** Tutkan kehykset (RainViewer): kaikki 10 minuutin kehykset uusimmasta taaksepäin (enintään max), vanhin ensin. */
+export function pickFrames(past, step = 1, max = 13) {
   const list = (Array.isArray(past) ? past : []).filter((f) => f && Number.isFinite(f.time) && typeof f.path === 'string').sort((a, b) => a.time - b.time);
   const out = [];
   for (let i = list.length - 1; i >= 0 && out.length < max; i -= step) out.unshift(list[i]);
@@ -245,28 +245,40 @@ export function gridCovers(grid, view) {
   return fine && b.w >= grid.w && b.e <= e && b.s >= s && b.n <= grid.n;
 }
 
-/** Open-Meteon monen pisteen haku: pilvisyys, sade ja lumi tunneittain. */
-export function gridUrl(grid, hours = 25) {
+/**
+ * Open-Meteon monen pisteen haku: pilvisyys, sade ja lumi tunneittain. m15 > 0 hakee lisäksi sateen ja lumen
+ * 15 minuutin välein m15 askelta (Tutka-välilehden malliennuste lähitunneille).
+ */
+export function gridUrl(grid, hours = 25, { m15 = 0 } = {}) {
   const lat = [];
   const lon = [];
   for (const la of grid.lats) for (const lo of grid.lons) {
     lat.push(la);
     lon.push(lo);
   }
-  return `https://api.open-meteo.com/v1/forecast?latitude=${lat.join(',')}&longitude=${lon.join(',')}&hourly=cloud_cover,precipitation,snowfall&forecast_hours=${hours}&timeformat=unixtime&timezone=GMT`;
+  const q = m15 > 0 ? `&minutely_15=precipitation,snowfall&forecast_minutely_15=${m15}` : '';
+  return `https://api.open-meteo.com/v1/forecast?latitude=${lat.join(',')}&longitude=${lon.join(',')}&hourly=cloud_cover,precipitation,snowfall&forecast_hours=${hours}${q}&timeformat=unixtime&timezone=GMT`;
 }
 
-/** Jäsentää monen pisteen vastauksen: aikojen lista ja jokaiselle ajalle kentät rivi kerrallaan. */
+/**
+ * Jäsentää monen pisteen vastauksen: aikojen lista ja jokaiselle ajalle kentät rivi kerrallaan. Jos vastauksessa on
+ * 15 minuutin sade (minutely_15), se tulee kenttään m15 ({ times, precip, snow }, mm ja cm 15 minuutissa); puuttuva tai
+ * kokonaan tyhjä 15 minuutin data = null (silloin käytetään tuntiennustetta).
+ */
 export function parseGrid(json, grid) {
   const list = Array.isArray(json) ? json : [json];
   const N = grid.rows * grid.cols;
   if (list.length !== N) throw new Error(`ruudukko: ${list.length}/${N} pistettä`);
   const times = (list[0]?.hourly?.time || []).map(Number);
   if (!times.length) throw new Error('ruudukko: ei aikoja');
-  const make = () => times.map(() => new Float32Array(N).fill(NaN));
-  const cloud = make();
-  const precip = make();
-  const snow = make();
+  const make = (ts) => ts.map(() => new Float32Array(N).fill(NaN));
+  const cloud = make(times);
+  const precip = make(times);
+  const snow = make(times);
+  const qt = (list[0]?.minutely_15?.time || []).map(Number).filter(Number.isFinite);
+  const qp = make(qt);
+  const qs = make(qt);
+  let qn = 0;
   list.forEach((o, k) => {
     const h = o?.hourly || {};
     for (let t = 0; t < times.length; t++) {
@@ -277,8 +289,19 @@ export function parseGrid(json, grid) {
       if (Number.isFinite(p)) precip[t][k] = p;
       if (Number.isFinite(sn)) snow[t][k] = sn;
     }
+    const m = o?.minutely_15 || {};
+    for (let t = 0; t < qt.length; t++) {
+      const p = m.precipitation?.[t];
+      const sn = m.snowfall?.[t];
+      if (Number.isFinite(p)) {
+        qp[t][k] = p;
+        qn++;
+      }
+      qs[t][k] = Number.isFinite(sn) ? sn : 0;
+    }
   });
-  return { times: times.map((t) => t * 1000), cloud, precip, snow };
+  const m15 = qn > 0 ? { times: qt.map((t) => t * 1000), precip: qp, snow: qs } : null;
+  return { times: times.map((t) => t * 1000), cloud, precip, snow, m15 };
 }
 
 /** Bilineaarinen arvo kohdassa (lon, lat); NaN ruudukon ulkopuolella. */

@@ -51,12 +51,13 @@ test('kartta: tutkatiilet peittävät näkymän ja osoite on RainViewerin muotoa
   assert.equal(tileZoom(makeView({ lon: 22, lat: 60, km: 60, w: 1200, h: 900 })), 7);
 });
 
-test('kartta: tutkasta joka toinen kehys, uusin aina mukana', () => {
+test('kartta: RainViewerin kaikki 10 minuutin kehykset, uusin aina mukana', () => {
   const past = Array.from({ length: 13 }, (_, i) => ({ time: 1000 + i * 600, path: `/p${i}` }));
   const f = pickFrames(past);
-  assert.equal(f.length, 7);
+  assert.equal(f.length, 13);
   assert.equal(f[f.length - 1].path, '/p12');
   assert.equal(f[0].path, '/p0');
+  assert.equal(pickFrames(past, 2, 7).length, 7);
   assert.deepEqual(pickFrames([{ time: 'x' }, null]), []);
 });
 
@@ -149,4 +150,35 @@ test('kartta: esimerkkitila antaa ruudukon ja tutkan kehysluettelon samassa muod
   assert.ok(syntheticMapWx(22.27, 60.45, now, 'rain', now).precip > 0.1);
   assert.equal(syntheticMapWx(22.27, 60.45, now, 'mixed', now).precip, 0);
   assert.equal(syntheticMapWx(22.27, 60.45, now, 'clear', now).precip, 0);
+});
+
+test('kartta: 15 minuutin malliennuste haetaan ja jäsennetään; puuttuva tai tyhjä data -> tuntiennuste', async () => {
+  const g = { rows: 1, cols: 2, lats: [60], lons: [22, 23], n: 60, w: 22, dLat: 1, dLon: 1 };
+  assert.match(gridUrl(g, 25, { m15: 32 }), /&forecast_hours=25&minutely_15=precipitation,snowfall&forecast_minutely_15=32&timeformat=unixtime&timezone=GMT$/);
+  const pt = (q) => ({ hourly: { time: [3600], cloud_cover: [50], precipitation: [1], snowfall: [0] }, ...(q ? { minutely_15: q } : {}) });
+  const d = parseGrid([pt({ time: [3600, 4500], precipitation: [0.2, null], snowfall: [0, 0.1] }), pt({ time: [3600, 4500], precipitation: [0.4, 0.1], snowfall: [null, 0] })], g);
+  assert.deepEqual(d.m15.times, [3600000, 4500000]);
+  assert.ok(near(d.m15.precip[0][1], 0.4) && Number.isNaN(d.m15.precip[1][0]) && near(d.m15.snow[1][0], 0.1));
+  assert.equal(parseGrid([pt(null), pt(null)], g).m15, null);
+  assert.equal(parseGrid([pt({ time: [3600], precipitation: [null] }), pt({ time: [3600], precipitation: [null] })], g).m15, null);
+  const now = Date.parse('2026-10-14T10:40:00Z');
+  const fetchFn = makeDemoFetch({ scenario: 'rain', nowMs: now });
+  const v = makeView({ lon: 22.27, lat: 60.45, km: 320, w: 412, h: 860 });
+  const grid = makeGrid(v);
+  const m = parseGrid(await (await fetchFn(gridUrl(grid, 25, { m15: 32 }))).json(), grid);
+  assert.equal(m.m15.times.length, 32);
+  assert.equal(m.m15.times[0] % 900000, 0);
+});
+
+test('kartta: esimerkkitilan tutkakuva on oikean kokoinen PNG, tulevalle ajalle WMS-virhe', async () => {
+  const now = Date.parse('2026-10-14T10:40:00Z');
+  const fetchFn = makeDemoFetch({ scenario: 'rain', nowMs: now });
+  const base = 'https://openwms.fmi.fi/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&layers=Radar:suomi_dbz_eureffin&styles=&crs=EPSG:3857&bbox=2400000,8400000,2600000,8600000&width=96&height=80&format=image/png&transparent=true&time=';
+  const res = await fetchFn(base + '2026-10-14T10:30:00Z');
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(buf.subarray(1, 4).toString('latin1'), 'PNG');
+  assert.equal(`${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}`, '96x80');
+  const err = await fetchFn(base + '2026-10-14T11:00:00Z');
+  assert.match(err.headers.get('content-type'), /xml/);
 });

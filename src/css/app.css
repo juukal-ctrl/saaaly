@@ -5068,12 +5068,106 @@ body.light .mv-panel {
 }
 
 .mv-time {
-  flex: none;
-  min-width: 8.6em;
-  font-size: 14px;
+  min-height: 1.3em;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mv-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.mv-track .mv-range {
+  display: block;
+  width: 100%;
+}
+
+/* Aikajanan osat (havainto, tutkaennuste, malliennuste) liukusäätimen alla; reunat peukalon säteen verran sisempänä. */
+.mv-segs {
+  position: relative;
+  height: 18px;
+  margin: -6px 11px 0;
+}
+
+.mv-segs .sg {
+  position: absolute;
+  top: 0;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.sg-obs,
+.sl-obs i {
+  background: #5aa9ff;
+}
+
+.sg-nowcast,
+.sl-nowcast i {
+  background: repeating-linear-gradient(90deg, #b48cff 0 5px, rgba(180, 140, 255, 0.45) 5px 8px);
+}
+
+.sg-model,
+.sl-model i {
+  background: #e9a94a;
+}
+
+.mv-segs .sg-now {
+  position: absolute;
+  top: -5px;
+  width: 2px;
+  height: 13px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--frost);
+}
+
+body.light .mv-segs .sg-now {
+  background: #2b2466;
+}
+
+.sg-now span {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  color: var(--ink2);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  transform: translateX(-50%);
+}
+
+.mv-segl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: -4px;
+  color: var(--ink2);
+  font-size: 12px;
+}
+
+.mv-segl .sl i {
+  display: inline-block;
+  width: 14px;
+  height: 4px;
+  margin-right: 5px;
+  border-radius: 2px;
+  vertical-align: 3px;
+}
+
+.mv-segl .sl.on {
+  color: var(--frost);
+  font-weight: 700;
+}
+
+body.light .mv-segl .sl.on {
+  color: #2b2466;
 }
 
 .mv-legend {
@@ -5109,7 +5203,7 @@ body.light .mv-panel {
   background: linear-gradient(90deg, #a6dcff, #3c8dff, #1e3fd0, #ffe600, #ff8a00, #e8001c);
 }
 
-.mapview.demo .lg-rain {
+.lg-model {
   background: linear-gradient(90deg, rgba(128, 182, 255, 0.7), #487af6, #423ed6, #9834ce);
 }
 
