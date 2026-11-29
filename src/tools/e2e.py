@@ -262,8 +262,15 @@ with sync_playwright() as pw:
         expect(page.locator('#models .tbl tr.blend')).to_contain_text('Yhdistelmä')
         expect(page.locator('#certainty .pearl')).to_have_count(16)  # 8 mallia, tänään ja huomenna
         expect(page.locator('#certainty .cert-c.obs')).to_contain_text('Esimerkkiasema')
+        acc = page.locator('#certainty .cert-c.acc')
+        expect(acc).to_have_count(1)
+        expect(acc).to_contain_text('SääÄlyn osuvuus')
+        expect(acc).to_contain_text('Viimeisen 30 päivän aikana lämpötila osui keskimäärin ±')
+        expect(acc).to_contain_text('kertaa 10:stä')
+        assert '%' not in acc.inner_text(), 'osuvuutta ei saa esittää prosentteina'
+        assert any('/validation-data/summary.json' in u for u in net_log), 'osuvuuden tiivistelmää ei haettu'
         goto_page(page, 0)
-    check('Varmuus: helmet malleittain, havainto ja mallivertailu', t_models)
+    check('Varmuus: helmet malleittain, havainto, mitattu osuvuus ja mallivertailu', t_models)
 
     def t_cube():
         st = lambda: page.evaluate("window.__saaaly.state.page")
@@ -1095,6 +1102,36 @@ with sync_playwright() as pw:
         assert page7.locator('#alerts .alert').count() <= 3, 'huomiokaistalla on liikaa rivejä'
     check('virallinen varoitus näkyy yläkaistalla Ilmatieteen laitoksen merkinnällä', t_official)
     ctx7.close()
+
+    # Ennusteiden osuvuus: ennen kahta viikkoa vain huomautus, ja epäonnistunut lähde ei näy lainkaan
+    VAL_RX = re.compile(r'https://raw\.githubusercontent\.com/[^?]*/validation-data/')
+    early = json.loads(subprocess.run(['node', '-e', f"import('{(ROOT / 'js/demo.js').as_uri()}').then(d => process.stdout.write(JSON.stringify({{...d.syntheticValidation({{ nowMs: {NOW_MS}, days: 3 }}), since: '2026-10-11T07:00:00Z'}})))"], capture_output=True, text=True, check=True).stdout)
+    ctx12, page12 = new_page(browser)
+    ctx12.route(VAL_RX, lambda r: r.fulfill(status=200, headers=CORS, body=json.dumps(early)))
+    def t_acc_early():
+        page12.goto(BASE)
+        ready(page12)
+        goto_page(page12, 3)
+        acc = page12.locator('#certainty .cert-c.acc')
+        expect(acc).to_have_text('SääÄlyn osuvuusOsuvuuden mittaus alkoi 11.10. Tulokset näkyvät, kun vertailudataa on kertynyt kaksi viikkoa.')
+    check('osuvuus: ennen kahta viikkoa näkyy vain mittauksen alkupäivä', t_acc_early)
+    ctx12.close()
+
+    ctx13, page13 = new_page(browser)
+    val_calls = []
+    ctx13.route(VAL_RX, lambda r: (val_calls.append(r.request.url), r.abort('failed')))
+    def t_acc_fail():
+        page13.goto(BASE)
+        ready(page13)
+        goto_page(page13, 3)
+        expect(page13.locator('#certainty .pearl')).to_have_count(16)
+        page13.wait_for_timeout(800)
+        assert len(val_calls) >= 1, 'tiivistelmää ei yritetty hakea'
+        assert page13.locator('#certainty .cert-c.acc').count() == 0, 'epäonnistunut lähde ei saa näkyä'
+        assert page13.locator('#banner').is_hidden(), 'lähteen epäonnistuminen ei saa näkyä ilmoituksena'
+        assert not [e for e in page13.errors if 'Failed to load resource' not in e and 'validation-data' not in e], page13.errors[:3]
+    check('osuvuus: epäonnistunut lähde ei näy käyttäjälle', t_acc_fail)
+    ctx13.close()
     browser.close()
 
 print(f'\n{len(passed)} läpi, {len(failed)} epäonnistui')

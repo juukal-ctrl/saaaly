@@ -1,4 +1,4 @@
-// sources.js: valinnaisten ulkoisten tietolähteiden hallinta (tutkaennuste, varoitukset, ilmanlaatu).
+// sources.js: valinnaisten ulkoisten tietolähteiden hallinta (tutkaennuste, varoitukset, ilmanlaatu, ennusteiden osuvuus).
 // Periaate: lähde saa epäonnistua hiljaa. Käyttäjälle ei näytetä virheilmoituksia, ja epäonnistunutta lähdettä ei kokeilla heti uudelleen
 // (porrastettu odotus 15 min, 1 h, 6 h, 24 h). Tila näkyy vain "Tietoja ja tietolähteet" -näkymässä ja diagnostiikassa.
 // Selaimesta ei voi erottaa CORS-estoa verkkovirheestä, joten kaikki "ei vastannut" -tapaukset käsitellään samalla tavalla.
@@ -26,6 +26,13 @@ export const SOURCE_INFO = {
     url: 'https://www.ilmatieteenlaitos.fi/avoin-data',
     license: 'CC BY 4.0',
     note: 'Lähimmän sääaseman mitattu lämpötila: vertailukohta ennusteelle (Varmuus-sivu).',
+  },
+  accuracy: {
+    name: 'Ennusteiden osuvuus',
+    provider: 'SääÄlyn oma mittaus (GitHub), havainnot Ilmatieteen laitokselta',
+    url: 'https://raw.githubusercontent.com/juukal-ctrl/saaaly/validation-data/summary.json',
+    license: 'Havainnot CC BY 4.0 (Ilmatieteen laitos)',
+    note: 'Kuinka hyvin SääÄlyn ennuste on osunut: ennuste tallennetaan kuuden tunnin välein kymmenelle sääasemalle ja verrataan myöhemmin mitattuun (Varmuus-sivu ja chat).',
   },
   radarmap: {
     name: 'Tutkakartta',

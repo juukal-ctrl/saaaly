@@ -4546,6 +4546,10 @@ body.light .mg-night { fill: rgba(120, 100, 210, 0.1); }
   color: var(--ink2);
 }
 
+.cert-c.acc span + span {
+  margin-top: 6px;
+}
+
 /* ---------- Alapalkin karttapainike ---------- */
 
 .ask-row {

@@ -5,6 +5,8 @@ import { FI_CITIES, haversineKm } from './geo.js';
 import { sunPosition } from './sun.js';
 import { localNow, zonedToUtcMs, clamp } from './util.js';
 import { parseCapFeed, buildMirror } from './warnings.js';
+import { MODELS } from './models.js';
+import { STATIONS, LEADS, SUMMARY_VERSION, HOUR_MS } from './validation.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -286,6 +288,94 @@ export function syntheticObs({ lat, lon, nowMs = Date.now(), scenario = 'mixed' 
   return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:wml2="http://www.opengis.net/waterml/2.0" xmlns:target="http://xml.fmi.fi/namespace/om/atmosphericfeatures/1.1"><wfs:member><target:Location gml:id="loc-1"><gml:identifier codeSpace="http://xml.fmi.fi/namespace/stationcode/fmisid">100949</gml:identifier><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/name">Esimerkkiasema</gml:name></target:Location><gml:Point gml:id="p-1"><gml:pos>${(lat + 0.04).toFixed(5)} ${(lon - 0.03).toFixed(5)} </gml:pos></gml:Point><wml2:MeasurementTimeseries gml:id="obs-t2m">${pts}</wml2:MeasurementTimeseries></wfs:member></wfs:FeatureCollection>`;
 }
 
+/**
+ * Ennusteiden osuvuuden tiivistelmä (summary.json, haara validation-data) esimerkkitilaan: sama muoto kuin GitHub Actionsin laskema.
+ * days: kuinka monen päivän vertailudata on kertynyt (alle 14 päivää: sovellus kertoo vain, milloin mittaus alkoi).
+ */
+export function syntheticValidation({ nowMs = Date.now(), days = 36 } = {}) {
+  const since = Math.floor((nowMs - days * 86400000) / HOUR_MS) * HOUR_MS;
+  const keys = [...MODELS.map((m) => m.key), 'blend'];
+  const mk = (lead, k, win) => {
+    const li = LEADS.findIndex(([x]) => x === lead);
+    const blend = k === 'blend';
+    const rand = rng(hashStr(k + lead));
+    const skill = blend ? 1 : 1.06 + rand() * 0.32; // yhdistelmä osuu esimerkissä hieman parhaita malleja paremmin
+    const n = Math.round([6, 18, 24, 25][li] * 10 * 4 * Math.min(days, win) * (k === 'dmi' ? 0.7 : 1));
+    const mae = [0.9, 1.15, 1.6, 2.05][li] * skill;
+    const wet = Math.round(n * 0.12);
+    const pod = Math.max(0.3, [0.82, 0.76, 0.68, 0.6][li] / skill);
+    const prec = Math.max(0.3, [0.78, 0.72, 0.64, 0.58][li] / skill);
+    const hits = Math.round(wet * pod);
+    const fa = Math.round(hits / prec - hits);
+    const err = (m, b) => ({ mae: +m.toFixed(2), bias: +b.toFixed(2), rmse: +(m * 1.28).toFixed(2), n, ...(blend ? {} : { blendMae: +[0.9, 1.15, 1.6, 2.05][li].toFixed(2) }) });
+    const hasPop = blend || ['ecmwf', 'icon', 'ukmo', 'gfs', 'gem'].includes(k);
+    return {
+      temp: err(mae, (rand() - 0.6) * 0.8),
+      wind: err(mae * 0.8, (rand() - 0.4) * 0.6),
+      precip: { pod: +(hits / wet).toFixed(3), far: +(fa / (hits + fa)).toFixed(3), precision: +(hits / (hits + fa)).toFixed(3), brier: hasPop ? +(0.06 + li * 0.012).toFixed(3) : null, n, hits, misses: wet - hits, falseAlarms: fa, correctNegatives: n - wet - fa, nBrier: hasPop ? n : 0 },
+    };
+  };
+  const buckets = (win) => Object.fromEntries(LEADS.map(([lead]) => [lead, Object.fromEntries(keys.map((k) => [k, mk(lead, k, win)]))]));
+  return {
+    v: SUMMARY_VERSION,
+    generatedAt: new Date(Math.floor(nowMs / HOUR_MS) * HOUR_MS - 2 * HOUR_MS).toISOString(),
+    since: new Date(since).toISOString(),
+    days,
+    runs: days * 4,
+    wetMm: 0.1,
+    leads: LEADS.map(([k]) => k),
+    series: keys,
+    stations: STATIONS.map((s) => ({ fmisid: s.fmisid, name: s.name, lat: s.lat, lon: s.lon })),
+    missing: { temp: 12, wind: 15, precip: 40 },
+    buckets: buckets(45),
+    last30: { from: new Date(Math.max(since, nowMs - 30 * 86400000)).toISOString(), days: Math.min(days, 30), missing: { temp: 8, wind: 10, precip: 25 }, buckets: buckets(30) },
+  };
+}
+
+/**
+ * Usean aseman tuntihavainnot WFS-muodossa (timevaluepair, kuten fmi::observations::weather::timevaluepair): yksi jäsen jokaista
+ * asemaa ja parametria kohden. Arvot tulevat samasta esimerkkisäästä kuin ennuste (ECMWF:n esimerkkisarja + pieni poikkeama).
+ */
+export function syntheticObsSeries({ fmisids, startMs, endMs, scenario = 'mixed', nowMs = endMs }) {
+  const iso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z');
+  const ns = 'xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:om="http://www.opengis.net/om/2.0" xmlns:omso="http://inspire.ec.europa.eu/schemas/omso/3.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:sams="http://www.opengis.net/samplingSpatial/2.0" xmlns:sam="http://www.opengis.net/sampling/2.0" xmlns:wml2="http://www.opengis.net/waterml/2.0" xmlns:target="http://xml.fmi.fi/namespace/om/atmosphericfeatures/1.1"';
+  const t0 = Math.ceil(startMs / HOUR_MS) * HOUR_MS;
+  const members = [];
+  let k = 0;
+  for (const id of fmisids) {
+    const st = STATIONS.find((s) => s.fmisid === Number(id));
+    if (!st) continue;
+    const r = syntheticResponse({ lat: st.lat, lon: st.lon, modelId: 'ecmwf_ifs', nowMs, days: 3, scenario, unixtime: true });
+    const at = (ms, key, back = 0) => {
+      const i = r.hourly.time.indexOf(ms / 1000 - back * 3600);
+      return i >= 0 ? r.hourly[key][i] : null;
+    };
+    for (const param of ['t2m', 'ws_10min', 'r_1h']) {
+      k++;
+      const pts = [];
+      for (let ms = t0; ms <= endMs; ms += HOUR_MS) {
+        let v = null;
+        if (param === 't2m') v = at(ms, 'temperature_2m');
+        else if (param === 'ws_10min') v = at(ms, 'wind_speed_10m');
+        else v = at(ms, 'precipitation'); // Open-Meteon sade on jo tunnin lopussa kuten r_1h
+        if (v != null) v = param === 't2m' ? v + 0.4 * Math.sin(ms / 7e6 + k) : Math.max(0, v * (param === 'r_1h' ? 0.9 : 1.1));
+        // Yksi puuttuva tunti (NaN) kuten oikeassa aineistossa
+        const txt = v == null || (param === 't2m' && (ms / HOUR_MS) % 17 === 0) ? 'NaN' : v.toFixed(1);
+        pts.push(`<wml2:point><wml2:MeasurementTVP><wml2:time>${iso(ms)}</wml2:time><wml2:value>${txt}</wml2:value></wml2:MeasurementTVP></wml2:point>`);
+      }
+      members.push(
+        `<wfs:member><omso:PointTimeSeriesObservation gml:id="obs-obs-1-${k}"><om:phenomenonTime><gml:TimePeriod gml:id="time-${k}"><gml:beginPosition>${iso(t0)}</gml:beginPosition><gml:endPosition>${iso(endMs)}</gml:endPosition></gml:TimePeriod></om:phenomenonTime>` +
+          `<om:observedProperty xlink:href="https://opendata.fmi.fi/meta?observableProperty=observation&amp;param=${param}&amp;language=eng"/>` +
+          `<om:featureOfInterest><sams:SF_SpatialSamplingFeature gml:id="sampling-feature-${k}"><sam:sampledFeature><target:LocationCollection gml:id="sampled-target-${k}"><target:member><target:Location gml:id="obsloc-fmisid-${st.fmisid}-pos">` +
+          `<gml:identifier codeSpace="http://xml.fmi.fi/namespace/stationcode/fmisid">${st.fmisid}</gml:identifier><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/name">${st.name}</gml:name><gml:name codeSpace="http://xml.fmi.fi/namespace/locationcode/geoid">-1</gml:name>` +
+          `</target:Location></target:member></target:LocationCollection></sam:sampledFeature><sams:shape><gml:Point gml:id="point-${k}" srsName="http://www.opengis.net/def/crs/EPSG/0/4258" srsDimension="2"><gml:name>${st.name}</gml:name><gml:pos>${st.lat.toFixed(5)} ${st.lon.toFixed(5)} </gml:pos></gml:Point></sams:shape></sams:SF_SpatialSamplingFeature></om:featureOfInterest>` +
+          `<om:result><wml2:MeasurementTimeseries gml:id="obs-obs-1-${k}-${param}">${pts.join('')}</wml2:MeasurementTimeseries></om:result></omso:PointTimeSeriesObservation></wfs:member>`,
+      );
+    }
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection timeStamp="${iso(nowMs)}" numberMatched="${members.length}" numberReturned="${members.length}" ${ns}>${members.join('')}</wfs:FeatureCollection>`;
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -332,6 +422,12 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
     if (url.hostname === 'raw.githubusercontent.com' && url.pathname.includes('/warnings-data/')) {
       const now = nowMs ?? Date.now();
       return json(buildMirror(parseCapFeed(syntheticWarningsFeed({ nowMs: now, scenario })).alerts, now)); // sama muoto kuin GitHub Actionsin tekemä peili
+    }
+    if (url.hostname === 'raw.githubusercontent.com' && url.pathname.includes('/validation-data/')) return json(syntheticValidation({ nowMs: nowMs ?? Date.now() }));
+    if (url.hostname === 'opendata.fmi.fi' && url.searchParams.getAll('fmisid').length) {
+      const end = Date.parse(url.searchParams.get('endtime') || '') || (nowMs ?? Date.now());
+      const start = Date.parse(url.searchParams.get('starttime') || '') || end - 30 * 3600000;
+      return new Response(syntheticObsSeries({ fmisids: url.searchParams.getAll('fmisid'), startMs: start, endMs: end, scenario, nowMs: nowMs ?? Date.now() }), { headers: { 'content-type': 'text/xml' } });
     }
     if (url.hostname === 'opendata.fmi.fi') {
       const [la, lo] = (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);

@@ -1,0 +1,87 @@
+# Mittaa ennusteiden osuvuutta: ennusteiden historiallinen validointi.
+#
+# Varmuus-sivun helmet kertovat vain, ovatko säämallit samaa mieltä. Tämä ajo mittaa, kuinka hyvin ennusteet oikeasti osuvat:
+# kuuden tunnin välein se hakee kymmenelle Ilmatieteen laitoksen sääasemalle kaikki säämallit samoin kuin sovellus, laskee sovelluksen
+# yhdistelmäennusteen ja tallentaa seuraavat 72 tuntia ennen kuin sää on toteutunut. Samalla se hakee asemien havainnot viimeisen
+# 30 tunnin ajalta ja vertaa niitä aiemmin tallennettuihin ennusteisiin (src/tools/validate-collect.mjs, src/js/validation.js).
+# Tulokset (summary.json) ja raakadata julkaistaan repon haaraan validation-data, josta sovellus lukee tiivistelmän
+# (raw.githubusercontent.com). Haara tehdään joka kerta uudelleen yhdeksi commitiksi, joten historia ei kasva; yli 45 päivää vanha
+# raakadata poistetaan.
+#
+# Aiempi data haetaan ensin haarasta. Jos haaraa ei voitu lukea (verkkovika), ajo lopetetaan koskematta mihinkään, jottei kertynyt
+# data korvaudu yhden ajon datalla. Ulkoisen palvelun vika ei "kaada" ajoa (vain varoitus), jottei GitHub lähetä virhesähköpostia.
+#
+# GitHub poistaa ajastetut ajot käytöstä, jos repossa ei ole ollut toimintaa 60 päivään. Jos osuvuus ei päivity, avaa repon
+# Actions-välilehti ja käynnistä tämä ajo uudelleen (Run workflow).
+name: Mittaa ennusteiden osuvuus
+
+on:
+  schedule:
+    - cron: '23 1,7,13,19 * * *' # kuuden tunnin välein noin tunti mallien 00/06/12/18 UTC -ajojen jälkeen, ei tasatunnilla
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: validate-forecasts
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Hae aiempi data haarasta validation-data
+        id: prev
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/data"
+          mkdir -p "$dir"
+          git ls-remote --exit-code --heads origin validation-data >/dev/null
+          rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "Haaraa validation-data ei vielä ole: ensimmäinen ajo"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 0 ] && git fetch -q --depth=1 origin validation-data && git archive FETCH_HEAD | tar -x -C "$dir"; then
+            echo "Aiempi data: $(find "$dir" -type f | wc -l) tiedostoa, $(du -sh "$dir" | cut -f1)"
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Ennusteiden validointi::Haaraa validation-data ei voitu lukea, ajo ohitetaan (data säilyy ennallaan)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Kerää ennusteet ja havainnot, laske osuvuus
+        if: steps.prev.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/data"
+          (cd "$dir" && find . -type f -print0 | sort -z | xargs -0 -r sha1sum) > "$RUNNER_TEMP/before.txt"
+          node src/tools/validate-collect.mjs "$dir" --soft
+          (cd "$dir" && find . -type f -print0 | sort -z | xargs -0 -r sha1sum) > "$RUNNER_TEMP/after.txt"
+
+      - name: Julkaise haaraan validation-data
+        if: steps.prev.outputs.ok == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/data"
+          if cmp -s "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" || [ ! -s "$dir/summary.json" ]; then
+            echo "::warning title=Ennusteiden validointi::Uutta dataa ei syntynyt, edellinen jää voimaan"
+            exit 0
+          fi
+          cd "$dir"
+          git init -q -b validation-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Ennusteiden osuvuus $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" validation-data
+          echo "Julkaistu: $(find . -path ./.git -prune -o -type f -print | wc -l) tiedostoa, $(du -sh --exclude=.git . | cut -f1)"

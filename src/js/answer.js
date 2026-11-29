@@ -11,6 +11,7 @@ import { placeKey, haversineKm } from './geo.js';
 import { outfit, slipperyHours } from './advice.js';
 import { matchInflected, fold } from './gazetteer.js';
 import { airWindow, grains, POLLEN } from './airquality.js';
+import { accuracyInfo } from './validation.js';
 
 // ---------- Apurit ----------
 
@@ -986,7 +987,20 @@ function composeConfidence(X, w) {
   const out = [];
   const level = f.spread < 2 ? 'melko samaa mieltä' : f.spread < 4 ? 'osittain samaa mieltä' : 'selvästi eri mieltä';
   out.push(`Mallit ovat ${w.label} ${level}: lämpötilaennusteiden hajonta on keskimäärin ${fmtNum(f.spread, 1)}° (${fc.modelsUsed}/${fc.modelsTotal} mallia käytössä).`);
-  out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+  // Mitattu osuvuus (validation.js): ennusteita on verrattu Suomen sääasemien havaintoihin. Ilman sitä kerrotaan, ettei hajonta mittaa osumista.
+  let acc = null;
+  try {
+    acc = accuracyInfo(X.accuracy);
+  } catch {
+    acc = null;
+  }
+  if (acc?.state === 'ready') {
+    out.push('Hajonta kertoo mallien yksimielisyydestä: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+    out.push(`**Mitattu osuvuus** (Suomen sääasemat): ${acc.lines.join(' ')}`);
+  } else {
+    out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
+    if (acc) out.push(acc.text);
+  }
   if (stats.n >= 3) out.push(...agreementLines(stats, t.from === t.to).slice(1));
   const dev = stats.rows
     .map((r) => ({ r, d: r.tmax == null ? 0 : Math.abs(r.tmax - f.tmax) }))
@@ -1147,7 +1161,8 @@ const isCurrent = (p, cur) => Boolean(cur) && (lc(p.name) === lc(cur.name) || ha
 // ---------- Pääfunktio ----------
 
 /**
- * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air? }.
+ * Vastaa kysymykseen. ctx: { place, fc, results, nowMs, last, geocode(query), forecastFor(place), nowcast?, favorites?, air?, accuracy? }.
+ * accuracy: ennusteiden mitattu osuvuus (validation.js parseSummary), sama koko Suomelle.
  * favorites: käyttäjän suosikkipaikat (favorites.js); niiden nimet ratkeavat ennen paikkahakua.
  * nowcast: tutkaennusteen tulkinta (nowcast.js summarizeNowcast), vain nykyiselle paikalle.
  * air: ilmanlaatu ja siitepöly (airquality.js parseAir) nykyiselle paikalle; muiden paikkojen ilma tulee forecastFor-funktion kentästä air.
@@ -1242,7 +1257,7 @@ export async function answerQuestion(text, ctx) {
       }
     }
     const used = cur ? ctx.place : place;
-    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null } });
+    loaded.push({ place: used, cur, X: { fc: data.fc, results: data.results, place: used, nowMs: ctx.nowMs, today: nowPosition(data.fc, ctx.nowMs).local.date, nowcast: cur ? ctx.nowcast || null : null, air: (cur ? ctx.air : data.air) || null, accuracy: ctx.accuracy || null } });
   }
 
   const qq = { ...q, activity, when };

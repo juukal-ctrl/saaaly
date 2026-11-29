@@ -10,6 +10,7 @@ import { sunEvents, dayLengthMs } from './sun.js';
 import { placeSubtitle } from './geo.js';
 import { FAV_MAX } from './favorites.js';
 import { hourAir, airWindow, grains } from './airquality.js';
+import { accuracyInfo } from './validation.js';
 
 export const SVG = {
   locate: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
@@ -541,7 +542,20 @@ function pearlsHtml(c, label) {
 }
 
 /** Varmuus-sivu: otsikko, helmirypäät tänään ja huomenna, selityskortit, mallivertailu. */
-export function certPageHtml({ fc, results, nowMs, obs = null }) {
+/** Mitattu osuvuus (validation.js): tulokset, kun dataa on kertynyt kaksi viikkoa, muuten lyhyt huomautus. Ilman tiivistelmää ei mitään. */
+export function accuracyCardHtml(acc) {
+  let info = null;
+  try {
+    info = accuracyInfo(acc);
+  } catch {
+    return '';
+  }
+  if (!info) return '';
+  const body = info.state === 'ready' ? `${info.lines.map((l) => `<span>${esc(l)}</span>`).join('')}<small>${esc(info.foot)}</small>` : `<span>${esc(info.text)}</span>`;
+  return `<div class="glass cert-c acc"><b>SääÄlyn osuvuus</b>${body}</div>`;
+}
+
+export function certPageHtml({ fc, results, nowMs, obs = null, acc = null }) {
   const ci = certaintyInfo(fc, results, nowMs);
   const card = (c, label) => `<div class="glass cert-c"><b>${esc(label)} · ${esc(c.agree)}</b><span>${esc(c.sub)}</span></div>`;
   let obsCard = '';
@@ -557,7 +571,8 @@ export function certPageHtml({ fc, results, nowMs, obs = null }) {
     <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä yksimielisempiä mallit ovat. Yksimielisyys ei takaa osumaa: kun mallit ovat eri mieltä, kannattaa varautua useampaan vaihtoehtoon.</p>
     ${pearlsHtml(ci.today, 'Tänään')}${card(ci.today, 'Tänään')}
     ${obsCard}
-    ${ci.tomorrow ? pearlsHtml(ci.tomorrow, 'Huomenna') + card(ci.tomorrow, 'Huomenna') : ''}`;
+    ${ci.tomorrow ? pearlsHtml(ci.tomorrow, 'Huomenna') + card(ci.tomorrow, 'Huomenna') : ''}
+    ${accuracyCardHtml(acc)}`;
 }
 
 // ---------- Mallivertailu ----------

@@ -16,6 +16,7 @@ import { fetchNowcast, summarizeNowcast, nowcastUrl } from './nowcast.js';
 import { createGuard, runSource, memoryStorage, sourceLine } from './sources.js';
 import { fetchWarnings, officialRows, inFinland, MIRROR_URL } from './warnings.js';
 import { fetchObs } from './observations.js';
+import { fetchAccuracy, VALIDATION_URL } from './validation.js';
 import { fetchAir, airUrl, airWindow, airHighlights, airAlerts, airUsable, AIR_TTL } from './airquality.js';
 import { makeDemoFetch } from './demo.js';
 import { agoText, staleText, selLabel, placeHtml, favListHtml, favCurrentHtml, heroHtml, verdictHtml, alertsHtml, welcomeHtml, aboutSheetHtml, meteoHtml, selectionLines, hoursPageHtml, weekPageHtml, certPageHtml, radarHtml, trackHtml, modelsHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml, modeNote } from './views.js';
@@ -117,6 +118,7 @@ const state = {
   warn: { raw: null, at: 0 }, // koko maan CAP-varoitukset (warnings.js); oma alue valitaan piirrettäessä
   official: [], // viralliset varoitukset (warnings.js), jos saatavilla
   obs: { raw: null, key: '', at: 0 }, // lähimmän sääaseman havainto (observations.js), jos saatavilla
+  acc: { raw: null, at: 0 }, // ennusteiden mitattu osuvuus (validation.js), jos saatavilla; sama koko maalle
   air: restoreAir(), // ilmanlaatu, siitepöly ja UV (airquality.js), jos saatavilla: { raw, key, at }
 };
 
@@ -312,8 +314,33 @@ async function refreshObs({ ignoreAge = false } = {}) {
   }
   if (state.fc) {
     renderHours();
-    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()) }));
+    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
   }
+}
+
+const ACC_TTL = 3 * 3600000; // tiivistelmä päivittyy kuuden tunnin välein
+const ACC_MAX_AGE = 7 * 86400000; // tätä vanhempaa tiivistelmää ei näytetä: mittausajo on pysähtynyt
+let accBusy = false;
+
+/** Mitattu osuvuus, jos tiivistelmä on haettu eikä ole vanhentunut; null muuten (Varmuus-sivu ei silloin näytä korttia). */
+function currentAcc(now) {
+  const a = state.acc.raw;
+  return a && now - a.generatedAt < ACC_MAX_AGE ? a : null;
+}
+
+/** Hakee ennusteiden osuvuuden tiivistelmän (haara validation-data). Hiljainen lisälähde: virhe ei näy käyttäjälle. */
+async function refreshAccuracy({ ignoreAge = false } = {}) {
+  if (accBusy) return;
+  const now = nowMs();
+  if (!ignoreAge && state.acc.at && now - state.acc.at < ACC_TTL) return;
+  accBusy = true;
+  try {
+    const r = await runSource(sources, 'accuracy', () => fetchAccuracy({ fetchFn }), { now });
+    if ('value' in r) state.acc = { raw: r.value, at: now };
+  } finally {
+    accBusy = false;
+  }
+  if (state.fc) patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
 }
 
 let airBusy = false;
@@ -526,7 +553,7 @@ function renderAll() {
   renderAdvice(fc, now);
   renderHours(now);
   renderWeek(now);
-  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now) }));
+  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
   const wasOpen = $('.models-d', el.models)?.open;
   if (patch('models', el.models, modelsHtml({ results: state.results, fc, nowMs: now })) && wasOpen) $('.models-d', el.models).open = true;
   sizeStage();
@@ -998,6 +1025,7 @@ async function runLoad({ manual = false, signal } = {}) {
   void refreshWarnings({ ignoreAge: manual });
   void refreshObs({ ignoreAge: manual });
   void refreshAir({ ignoreAge: manual });
+  void refreshAccuracy();
 }
 
 // ---------- Paikka ----------
@@ -1150,7 +1178,7 @@ async function runAi({ force = false } = {}) {
   state.ai = { status: 'loading', text: '', error: '', fp };
   renderAi();
   try {
-    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
+    const text = await explain({ fc: state.fc, place: state.place, nowMs: nowMs(), selection: selection(), results: state.results, air: currentAir(nowMs()), accuracy: currentAcc(nowMs()), mode: aiMode(), fetchFn, signal: aiAbort.signal });
     if (mySeq !== aiSeq) return;
     aiCache.set(fp, text);
     if (aiCache.size > AI_CACHE_MAX) aiCache.delete(aiCache.keys().next().value); // vanhin pois (Map säilyttää lisäysjärjestyksen)
@@ -1183,6 +1211,7 @@ function tick() {
   void refreshWarnings();
   void refreshObs();
   void refreshAir();
+  void refreshAccuracy();
   validateSelection();
   renderAll();
   updateSky();
@@ -1206,7 +1235,7 @@ function sheetContent(kind) {
     return searchSheetHtml({ recent: state.recent, favs: state.favs, wx: state.favs.map((p) => favWxFor(p)), current: cur, place: state.place, isFav: favCheck, full: state.favs.length >= FAV_MAX });
   }
   if (kind === 'chat') return chatSheetHtml({ mode: aiMode(), hasKey: keyOn(), hasMessages: state.chat.length > 0 });
-  if (kind === 'about') return aboutSheetHtml({ version: VERSION, demo: DEMO, sources: ['nowcast', 'warnings', 'obs', 'air', 'radarmap', 'cloudmap'].map((id) => sourceLine(id, sources.status(id), nowMs())) });
+  if (kind === 'about') return aboutSheetHtml({ version: VERSION, demo: DEMO, sources: ['nowcast', 'warnings', 'obs', 'air', 'accuracy', 'radarmap', 'cloudmap'].map((id) => sourceLine(id, sources.status(id), nowMs())) });
   return settingsSheetHtml({ hasKey: keyOn(), mode: aiMode(), model: aiSettings.model(), refreshMin: state.refreshMin, models: state.models, demo: DEMO, sens: state.sens, anim: store.bool('anim', true) });
 }
 
@@ -1405,6 +1434,7 @@ async function internalAnswer(text) {
     sensitivity: state.sens,
     nowcast: currentNowcast(nowMs()),
     air: currentAir(nowMs()),
+    accuracy: currentAcc(nowMs()),
     geocode: (q) => searchPlaces(q, { fetchFn, count: 5 }),
     forecastFor,
     favorites: state.favs,
@@ -1443,7 +1473,7 @@ async function sendChat(text) {
   let why = '';
   if (mode !== 'internal' && state.fc) {
     try {
-      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), mode, runTool, fetchFn });
+      const out = await chat({ fc: state.fc, place: state.place, nowMs: nowMs(), history: chatHistory(), results: state.results, air: currentAir(nowMs()), accuracy: currentAcc(nowMs()), mode, runTool, fetchFn });
       msg = { role: 'assistant', text: out, src: mode === 'free' ? 'Gemini · sovelluksen data + yleistieto' : 'Gemini · data: sovelluksen säämallit' };
     } catch (e) {
       why = shortReason(e); // Gemini ei vastannut: vastataan sovelluksen omalla laskennalla ja kerrotaan syy
@@ -1678,6 +1708,14 @@ async function probeSources(push, p, t) {
   } else if ('value' in a) push(`  – Ilmanlaatu ja siitepöly: ${a.reason}`);
   else if (a.error) push(`  ✗ Ilmanlaatu ja siitepöly: ${await explainFetchError(a.error, airUrl(p.lat, p.lon))}`);
   else push(`  – Ilmanlaatu ja siitepöly: ohitettu (${a.skipped})`);
+  const tv = performance.now();
+  const v = await runSource(sources, 'accuracy', () => fetchAccuracy({ fetchFn }), { force: true, now: t });
+  const vms = Math.round(performance.now() - tv);
+  if (v.value) {
+    state.acc = { raw: v.value, at: t };
+    push(`  ✓ Ennusteiden osuvuus (GitHub, haara validation-data) ${vms} ms, ${v.value.note}, päivitetty ${new Date(v.value.generatedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC${currentAcc(t) ? '' : ' (vanhentunut, ei näytetä)'}`);
+  } else if (v.error) push(`  ✗ Ennusteiden osuvuus: ${await explainFetchError(v.error, VALIDATION_URL)}`);
+  else push(`  – Ennusteiden osuvuus: ohitettu (${v.skipped})`);
   if (!inFinland(p.lat, p.lon)) return push('  – Viralliset varoitukset: koskevat vain Suomea');
   const t1 = performance.now();
   const w = await runSource(sources, 'warnings', () => fetchWarnings({ fetchFn }), { force: true, now: t });
