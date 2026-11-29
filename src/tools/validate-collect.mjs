@@ -35,7 +35,7 @@ import { fetchAll } from '../js/weather.js';
 import { blendForecast } from '../js/blend.js';
 import { MODELS } from '../js/models.js';
 import { makeDemoFetch } from '../js/demo.js';
-import { STATIONS, HOUR_MS, KEEP_DAYS, epochHour, utcDay, snapshotStation, obsSeriesUrl, parseObsSeries, mergeObs, buildSummary } from '../js/validation.js';
+import { STATIONS, HOUR_MS, KEEP_DAYS, epochHour, utcDay, snapshotStation, obsSeriesUrl, obsNearestUrl, parseObsSeries, mergeObs, buildSummary } from '../js/validation.js';
 
 export const OBS_HOURS = 30;
 const MAX_XML = 15_000_000;
@@ -108,6 +108,31 @@ export async function fetchObservations(fetchFn, stations, startMs, endMs, warn)
   return { obs, mode: 'single' };
 }
 
+/**
+ * Asemat, joilta ei tullut havaintoja (väärä tai poistunut asematunniste): haetaan lähin asema koordinaateista ja tallennetaan sen havainnot
+ * vertailuaseman avaimella, jotta parit ennusteisiin säilyvät. Löydetty tunniste kerrotaan varoituksena, jotta STATIONS voidaan korjata.
+ */
+export async function fillNearest(fetchFn, stations, obs, startMs, endMs, warn) {
+  for (const st of stations) {
+    const has = (o) => o && Object.values(o.h || {}).some((row) => row.some((v) => v != null));
+    if (has(obs[st.fmisid])) continue;
+    try {
+      const got = parseObsSeries(await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs)));
+      const [id, o] = Object.entries(got).find(([, v]) => has(v)) || [];
+      if (!o) continue;
+      const d = o.lat != null ? Math.round(km(st.lat, st.lon, o.lat, o.lon)) : null;
+      if (d != null && d > 15) {
+        warn(`${st.name} (${st.fmisid}): lähin havaintoasema ${o.name || id} (${id}) on ${d} km päässä, ei käytetä`);
+        continue;
+      }
+      obs[st.fmisid] = o;
+      warn(`${st.name}: tunnisteella ${st.fmisid} ei havaintoja, käytetään lähintä asemaa ${o.name || id} (fmisid ${id}${d != null ? `, ${d} km` : ''}); päivitä STATIONS`);
+    } catch (e) {
+      warn(`${st.name}: lähimmän aseman haku epäonnistui (${e?.message || e})`);
+    }
+  }
+}
+
 function listFiles(dir, rx) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
@@ -165,7 +190,10 @@ export function dirBytes(dir) {
  * Yksi keräysajo. fetchFn korvattavissa (testit ja --demo). Palauttaa { wrote, stats, warnings }.
  * wrote = false: mitään uutta ei saatu, eikä kansioon koskettu.
  */
-export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a), nowMs = Date.now(), stations = STATIONS, models = MODELS, fetchOpts = {} }) {
+const RETRY_PASSES = 2; // uusintakierrokset epäonnistuneille malleille
+const RETRY_WAIT_MS = 15000; // tauko ennen uusintaa (kasvaa kierroksittain)
+
+export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a), nowMs = Date.now(), stations = STATIONS, models = MODELS, fetchOpts = {}, retrySleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const warnings = [];
   const warn = (m) => warnings.push(String(m).slice(0, 300));
   const issueHour = epochHour(nowMs);
@@ -173,9 +201,23 @@ export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a),
 
   // 1. Ennusteet
   const runStations = {};
+  // Ohimenevä verkkovirhe ("fetch failed", aikakatkaisu) ei saa hukata asemaa: epäonnistuneet mallit haetaan uudelleen tauon jälkeen.
+  // Mallin oma virhe (HTTP 4xx, ei kattavuutta) ei parane uusinnalla, joten niitä ei yritetä uudelleen.
+  const retryable = (r) => !r.ok && !r.coverage && !r.skipped && (r.kind === 'network' || r.kind === 'timeout');
+  const fetchStation = async (st) => {
+    const opts = { fetchFn, now: nowMs, timeoutMs: 20000, deadlineMs: 60000, concurrency: 3, ...fetchOpts };
+    let results = await fetchAll(st.lat, st.lon, { ...opts, models });
+    for (let pass = 0; pass < RETRY_PASSES && results.some(retryable); pass++) {
+      await retrySleep(RETRY_WAIT_MS * (pass + 1));
+      const again = await fetchAll(st.lat, st.lon, { ...opts, models: results.filter(retryable).map((r) => r.model) });
+      const byKey = new Map(again.map((r) => [r.model.key, r]));
+      results = results.map((r) => (retryable(r) && byKey.get(r.model.key)?.ok ? byKey.get(r.model.key) : r));
+    }
+    return results;
+  };
   for (const st of stations) {
     try {
-      const results = await fetchAll(st.lat, st.lon, { fetchFn, models, now: nowMs, timeoutMs: 20000, deadlineMs: 60000, concurrency: 3, ...fetchOpts });
+      const results = await fetchStation(st);
       const fail = {};
       for (const r of results) if (!r.ok && !r.coverage && !r.skipped) fail[r.model.key] = String(r.error || 'virhe').slice(0, 60);
       const nFail = Object.keys(fail).length;
@@ -203,6 +245,7 @@ export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a),
   try {
     const startMs = (issueHour - OBS_HOURS) * HOUR_MS;
     const { obs } = await fetchObservations(fetchFn, stations, startMs, issueHour * HOUR_MS, warn);
+    await fillNearest(fetchFn, stations, obs, startMs, issueHour * HOUR_MS, warn);
     fresh = {};
     for (const st of stations) {
       const o = obs[st.fmisid];

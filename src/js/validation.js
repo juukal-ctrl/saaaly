@@ -42,7 +42,7 @@ export const STATIONS = [
   { fmisid: 101339, name: 'Jyväskylä lentoasema', lat: 62.3976, lon: 25.6709 },
   { fmisid: 101586, name: 'Kuopio Savilahti', lat: 62.8922, lon: 27.634 },
   { fmisid: 101462, name: 'Vaasa lentoasema', lat: 63.0444, lon: 21.7627 },
-  { fmisid: 101608, name: 'Joensuu Linnunlahti', lat: 62.6018, lon: 29.7247 },
+  { fmisid: 101608, name: 'Joensuu Linnunlahti', lat: 62.657, lon: 29.6361 }, // sijainti FMI:n vastauksesta 29.11.2026
   { fmisid: 101786, name: 'Oulu lentoasema', lat: 64.9302, lon: 25.3546 },
   { fmisid: 101920, name: 'Rovaniemi lentoasema', lat: 66.5635, lon: 25.8365 },
   { fmisid: 102035, name: 'Utsjoki Kevo', lat: 69.7568, lon: 27.0123 },
@@ -133,6 +133,18 @@ export const OBS_PARAMS = ['t2m', 'r_1h', 'ws_10min']; // tallennusjärjestys: [
 const isoMin = (ms) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
 
 /** Usean aseman tuntihavainnot (timevaluepair). fmisid voi toistua; timestep=60 antaa arvot tasatunneilta. */
+/** Lähimmän aseman havainnot koordinaateista (latlon + maxlocations=1): varahaku, jos asematunniste ei palauta mitään. */
+export function obsNearestUrl(lat, lon, startMs, endMs) {
+  const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
+  q.set('latlon', `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`);
+  q.set('maxlocations', '1');
+  q.set('parameters', OBS_PARAMS.join(','));
+  q.set('timestep', '60');
+  q.set('starttime', isoMin(startMs));
+  q.set('endtime', isoMin(endMs));
+  return `${OBS_WFS}?${q.toString()}`;
+}
+
 export function obsSeriesUrl(fmisids, startMs, endMs) {
   const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
   for (const id of fmisids) q.append('fmisid', String(id));

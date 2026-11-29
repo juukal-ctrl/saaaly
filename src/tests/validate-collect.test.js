@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { collect, prune, OBS_HOURS } from '../tools/validate-collect.mjs';
-import { makeDemoFetch } from '../js/demo.js';
+import { makeDemoFetch, syntheticObsSeries } from '../js/demo.js';
 import { fetchAll } from '../js/weather.js';
 import { blendForecast } from '../js/blend.js';
 import { STATIONS, epochHour, parseSummary, accuracyInfo, HOUR_MS } from '../js/validation.js';
@@ -51,14 +51,14 @@ const NORTH = new Set(STATIONS.filter((s) => s.lat > 65.5).map((s) => s.fmisid))
 
 test('kaksi ajoa: ennusteet päivätiedostoon, havainnot UTC-päivittäin ja tiivistelmä, jonka sovellus lukee', async () => {
   const dir = tmp();
-  const a = await collect({ dir, fetchFn: net(NOW), nowMs: NOW });
+  const a = await collect({ retrySleep: async () => {}, dir, fetchFn: net(NOW), nowMs: NOW });
   assert.equal(a.wrote, true);
   assert.deepEqual(a.warnings, []);
   assert.equal(a.stats.stations, 10);
   assert.equal(a.stats.obsStations, 10);
   const later = NOW + 6 * HOUR_MS;
   const fetchFn = net(later);
-  const b = await collect({ dir, fetchFn, nowMs: later });
+  const b = await collect({ retrySleep: async () => {}, dir, fetchFn, nowMs: later });
   assert.equal(b.wrote, true);
   // Havainnot yhdellä usean aseman kyselyllä, 30 tuntia taaksepäin
   const obsCalls = fetchFn.calls.filter((u) => u.includes('opendata.fmi.fi'));
@@ -113,7 +113,7 @@ test('epäonnistunut malli ja asema eivät kaada ajoa; vika kirjataan', async ()
     if (u.hostname === 'api.open-meteo.com' && u.searchParams.get('models') === 'gfs_seamless') return new Response('{"error":true,"reason":"Palvelinvirhe"}', { status: 500 });
     if (u.hostname === 'api.open-meteo.com' && u.searchParams.get('latitude') === bad.lat.toFixed(2)) return new Error('fetch failed');
   });
-  const r = await collect({ dir, fetchFn, nowMs: NOW });
+  const r = await collect({ retrySleep: async () => {}, dir, fetchFn, nowMs: NOW });
   assert.equal(r.wrote, true);
   assert.equal(r.stats.stations, 9);
   const run = gz(join(dir, 'forecasts', '2026-11-29.json.gz')).runs[epochHour(NOW)];
@@ -129,11 +129,11 @@ test('epäonnistunut malli ja asema eivät kaada ajoa; vika kirjataan', async ()
 
 test('havaintopalvelu alhaalla: ennusteet tallentuvat, havaintoja ei kosketa; yhteishaun vika kokeilee asema kerrallaan', async () => {
   const dir = tmp();
-  await collect({ dir, fetchFn: net(NOW), nowMs: NOW });
+  await collect({ retrySleep: async () => {}, dir, fetchFn: net(NOW), nowMs: NOW });
   const before = readFileSync(join(dir, 'obs', '2026-11-29.json'));
   const later = NOW + 6 * HOUR_MS;
   const down = net(later, (u) => (u.hostname === 'opendata.fmi.fi' ? new Error('fetch failed') : null));
-  const r = await collect({ dir, fetchFn: down, nowMs: later });
+  const r = await collect({ retrySleep: async () => {}, dir, fetchFn: down, nowMs: later });
   assert.equal(r.wrote, true);
   assert.equal(r.stats.obsStations, 0);
   assert.equal(down.calls.filter((u) => u.includes('opendata.fmi.fi')).length, 11, 'yhteishaku + 10 yksittäistä');
@@ -142,7 +142,7 @@ test('havaintopalvelu alhaalla: ennusteet tallentuvat, havaintoja ei kosketa; yh
   assert.equal(Object.keys(gz(join(dir, 'forecasts', '2026-11-29.json.gz')).runs).length, 2);
   // Yhteishaku hylätään (esim. liian pitkä kysely), yksittäiset onnistuvat
   const multiFails = net(later + HOUR_MS, (u) => (u.hostname === 'opendata.fmi.fi' && u.searchParams.getAll('fmisid').length > 1 ? new Response('<ExceptionReport/>', { status: 400 }) : null));
-  const r2 = await collect({ dir, fetchFn: multiFails, nowMs: later + HOUR_MS });
+  const r2 = await collect({ retrySleep: async () => {}, dir, fetchFn: multiFails, nowMs: later + HOUR_MS });
   assert.equal(r2.stats.obsStations, 10);
   assert.ok(r2.warnings.some((w) => /yhteishaku epäonnistui \(HTTP 400\)/.test(w)));
   rmSync(dir, { recursive: true });
@@ -150,14 +150,14 @@ test('havaintopalvelu alhaalla: ennusteet tallentuvat, havaintoja ei kosketa; yh
 
 test('kaikki palvelut alhaalla: mitään ei kirjoiteta, aiempi data säilyy tavulleen', async () => {
   const dir = tmp();
-  await collect({ dir, fetchFn: net(NOW), nowMs: NOW });
+  await collect({ retrySleep: async () => {}, dir, fetchFn: net(NOW), nowMs: NOW });
   const before = snapshotDir(dir);
-  const r = await collect({ dir, fetchFn: net(NOW + 6 * HOUR_MS, () => new Error('fetch failed')), nowMs: NOW + 6 * HOUR_MS });
+  const r = await collect({ retrySleep: async () => {}, dir, fetchFn: net(NOW + 6 * HOUR_MS, () => new Error('fetch failed')), nowMs: NOW + 6 * HOUR_MS });
   assert.equal(r.wrote, false);
   assert.deepEqual(snapshotDir(dir), before);
   // Tyhjä kansio pysyy tyhjänä
   const empty = tmp();
-  assert.equal((await collect({ dir: empty, fetchFn: net(NOW, () => new Response('', { status: 503 })), nowMs: NOW })).wrote, false);
+  assert.equal((await collect({ retrySleep: async () => {}, dir: empty, fetchFn: net(NOW, () => new Response('', { status: 503 })), nowMs: NOW })).wrote, false);
   assert.deepEqual(readdirSync(empty), []);
   rmSync(dir, { recursive: true });
   rmSync(empty, { recursive: true });
@@ -170,7 +170,7 @@ test('lukukelvoton päivätiedosto siirretään sivuun eikä sitä kirjoiteta yl
   writeFileSync(join(dir, 'forecasts', '2026-11-29.json.gz'), 'ei gzip');
   writeFileSync(join(dir, 'obs', '2026-11-29.json'), '{rikki');
   writeFileSync(join(dir, 'summary.json'), 'rikki');
-  const r = await collect({ dir, fetchFn: net(NOW), nowMs: NOW });
+  const r = await collect({ retrySleep: async () => {}, dir, fetchFn: net(NOW), nowMs: NOW });
   assert.equal(r.wrote, true);
   const h = epochHour(NOW);
   assert.equal(readFileSync(join(dir, 'forecasts', `2026-11-29.json.gz.rikki-${h}`), 'utf8'), 'ei gzip');
@@ -198,7 +198,7 @@ test('kahden viikon ajot: sovellus näyttää tulokset, ja haaran koko pysyy pie
   const start = Date.parse('2026-11-14T07:23:00Z');
   for (let k = 0; k < 15 * 2; k++) {
     const now = start + k * 12 * HOUR_MS;
-    const r = await collect({ dir, fetchFn: net(now), nowMs: now });
+    const r = await collect({ retrySleep: async () => {}, dir, fetchFn: net(now), nowMs: now });
     assert.equal(r.wrote, true);
   }
   const s = json(join(dir, 'summary.json'));
@@ -227,4 +227,41 @@ test('komentorivi: --dry-run kirjoittaa kansioon ilman verkkoa (--demo), väär�
   const t = spawnSync(process.execPath, [TOOL, dir, '--now', 'eilen'], { encoding: 'utf8' });
   assert.equal(t.status, 2);
   rmSync(dirname(dir), { recursive: true });
+});
+
+test('ohimenevä verkkovirhe: epäonnistuneet mallit haetaan uudelleen, eikä asema jää pois', async () => {
+  const dir = tmp();
+  const seen = new Set();
+  const waits = [];
+  // Jokainen säämallihaku kaatuu ensimmäisellä kerralla verkkovirheeseen (kuten runnerin alussa) ja onnistuu uusinnassa
+  const fetchFn = net(NOW, (u) => {
+    if (u.hostname !== 'api.open-meteo.com' || seen.has(u.href)) return null;
+    seen.add(u.href);
+    return new Error('fetch failed');
+  });
+  const r = await collect({ dir, fetchFn, nowMs: NOW, stations: STATIONS, retrySleep: async (ms) => waits.push(ms) });
+  assert.equal(r.stats.stations, STATIONS.length);
+  assert.equal(r.stats.modelsFailed, 0);
+  assert.ok(waits.length >= 1 && waits.every((ms) => ms > 0));
+});
+
+test('asematunniste ei palauta havaintoja: lähin asema haetaan koordinaateista ja tunniste kerrotaan', async () => {
+  const dir = tmp();
+  const bad = 101339;
+  const st = STATIONS.find((s) => s.fmisid === bad);
+  const fetchFn = net(NOW, (u) => {
+    if (u.hostname !== 'opendata.fmi.fi') return null;
+    const start = Date.parse(u.searchParams.get('starttime'));
+    const end = Date.parse(u.searchParams.get('endtime'));
+    if (u.searchParams.get('latlon')) {
+      const xml = syntheticObsSeries({ fmisids: [String(bad)], startMs: start, endMs: end, nowMs: NOW }).replaceAll(`>${bad}<`, '>999001<');
+      return new Response(xml, { headers: { 'content-type': 'text/xml' } });
+    }
+    const ids = u.searchParams.getAll('fmisid').filter((id) => Number(id) !== bad);
+    return new Response(syntheticObsSeries({ fmisids: ids, startMs: start, endMs: end, nowMs: NOW }), { headers: { 'content-type': 'text/xml' } });
+  });
+  const r = await collect({ dir, fetchFn, nowMs: NOW, retrySleep: async () => {} });
+  assert.equal(r.stats.obsStations, STATIONS.length);
+  assert.ok(r.warnings.some((w) => w.includes(st.name) && w.includes('999001')), r.warnings.join('\n'));
+  assert.ok(fetchFn.calls.some((c) => c.includes('latlon=')));
 });
