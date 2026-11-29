@@ -191,7 +191,7 @@ test('varmuus: yksi helmi jokaista mallia kohden, ja kortit kertovat saman tason
   assert.equal(days.length, 2, 'tänään ja huomenna');
   assert.equal((html.match(/class="pearl pk/g) || []).length, ok * 2, 'helmiä on yhtä monta kuin malleja');
   assert.doesNotMatch(html, /epävarma varmuus/);
-  assert.match(html, /Tänään (luotettava|melko luotettava|epävarma)\./);
+  assert.match(html, /Tänään mallit (samaa mieltä|osin eri mieltä|eri mieltä)\./);
   const obs = certPageHtml({ fc, results: res, nowMs: NOW, obs: { name: 'Turku Artukainen', value: 10.4, t: NOW - 600000, km: 6 } });
   assert.match(obs, /Havainto · /);
   assert.match(obs, /Turku Artukainen \(6 km\) mittasi \+10,4°/);

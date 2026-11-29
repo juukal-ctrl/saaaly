@@ -97,7 +97,7 @@ export function syntheticRadarMaps(nowMs = Date.now()) {
 }
 
 /** Rakentaa Open-Meteon muotoisen vastauksen yhdelle mallille. */
-export function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz = 'Europe/Helsinki', scenario = 'mixed' }) {
+export function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz = 'Europe/Helsinki', scenario = 'mixed', unixtime = false }) {
   const startDate = localNow(nowMs, tz).date;
   const start = zonedToUtcMs(startDate + 'T00:00', tz);
   const rand = rng(hashStr(modelId));
@@ -117,7 +117,7 @@ export function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days 
   for (let i = 0; i < days * 24; i++) {
     const ms = start + i * 3600000;
     const ln = localNow(ms, tz);
-    hourly.time.push(ln.iso.slice(0, 13) + ':00');
+    hourly.time.push(unixtime ? Math.round(ms / 1000) : ln.iso.slice(0, 13) + ':00'); // unixtime: kuten oikea rajapinta (timeformat=unixtime)
     if (i >= horizon || outsideNordic) {
       keys.forEach((k) => hourly[k].push(null));
       continue;
@@ -170,7 +170,7 @@ export function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days 
     timezone: tz,
     timezone_abbreviation: tz === 'UTC' ? 'GMT' : 'EET',
     elevation: 12,
-    hourly_units: { time: 'iso8601', temperature_2m: '°C', precipitation: 'mm', wind_speed_10m: 'm/s' },
+    hourly_units: { time: unixtime ? 'unixtime' : 'iso8601', temperature_2m: '°C', precipitation: 'mm', wind_speed_10m: 'm/s' },
     hourly,
   };
 }
@@ -322,6 +322,7 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
           nowMs: nowMs ?? Date.now(),
           days: +url.searchParams.get('forecast_days') || 7,
           scenario,
+          unixtime: url.searchParams.get('timeformat') === 'unixtime',
         }),
       );
     }

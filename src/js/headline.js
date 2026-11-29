@@ -337,7 +337,8 @@ export function daySlippery(fc, d) {
 
 // ---------- Varmuus ----------
 
-const WORD = { high: 'luotettava', mid: 'melko luotettava', low: 'epävarma', single: 'vain yksi malli' };
+// Mittari on mallien yksimielisyys, ei mitattu osuvuus: sanat kertovat sen, eivätkä lupaa luotettavuutta, jota ei ole verrattu havaintoihin.
+const WORD = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli' };
 const AGREE = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli vastasi' };
 
 /** Yhden mallin keskimääräinen poikkeama yhdistelmästä välillä from..to. null, jos mallilla ei ole dataa välille. */
@@ -401,7 +402,7 @@ export function certaintyInfo(fc, results, nowMs) {
   const tomorrow = a >= 0 ? certFor(fc, results, a, b, Math.max(0, a - tw.idx)) : null;
   const l1 = today.level === 'single' ? 'Vain yksi malli vastasi.' : `Tänään ${today.word}.`;
   let l2 = '';
-  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level && today.level === 'high' ? 'Huomennakin luotettava.' : `Huomenna ${tomorrow.word}.`;
+  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level ? `Huomennakin ${tomorrow.word.replace(/^mallit /, '')}.` : `Huomenna ${tomorrow.word}.`;
   return { today, tomorrow, l1, l2 };
 }
 

@@ -1,5 +1,12 @@
 # Muutosloki
 
+## 1.0.1 – Kesäaika, rehellisempi Varmuus ja automaattiset testit
+
+- **Kesä- ja talviaika.** Ennusteen tunnit haetaan nyt UTC-aikaleimoina, ja paikallinen aika lasketaan jokaiselle tunnille erikseen. Kellonsiirron jälkeiset tunnit ovat oikeassa kohdassa, eikä syksyn toistuva tunti (klo 3 kahdesti) sekoita aikajanaa. Uudet regressiotestit kattavat kevään ja syksyn siirtopäivät.
+- **Varmuus kertoo, mitä se mittaa.** Sivu sanoo "Tänään mallit samaa mieltä" eikä "luotettava": mittari on mallien yksimielisyys, ei havainnoista mitattu osuvuus. Selitysteksti ja chatin vastaus kertovat saman.
+- **Automaattiset testit GitHubissa.** Jokainen muutos ajaa buildin, yksikkötestit kolmessa aikavyöhykkeessä, julkaistujen tiedostojen tarkistuksen ja selaintestit. `npm test` tekee buildin ensin.
+- README: käyttöehdot ja lisenssit lähteittäin, myös mitä kaupallinen käyttö vaatisi.
+
 ## 1.0.0 – Suosikkipaikat, ilmanlaatu ja siitepöly, saavutettavuus
 
 Uutta

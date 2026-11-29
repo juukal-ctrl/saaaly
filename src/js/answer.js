@@ -986,6 +986,7 @@ function composeConfidence(X, w) {
   const out = [];
   const level = f.spread < 2 ? 'melko samaa mieltä' : f.spread < 4 ? 'osittain samaa mieltä' : 'selvästi eri mieltä';
   out.push(`Mallit ovat ${w.label} ${level}: lämpötilaennusteiden hajonta on keskimäärin ${fmtNum(f.spread, 1)}° (${fc.modelsUsed}/${fc.modelsTotal} mallia käytössä).`);
+  out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
   if (stats.n >= 3) out.push(...agreementLines(stats, t.from === t.to).slice(1));
   const dev = stats.rows
     .map((r) => ({ r, d: r.tmax == null ? 0 : Math.abs(r.tmax - f.tmax) }))

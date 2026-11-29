@@ -308,7 +308,7 @@ __m['weather'] = (() => {
 // virhettä, joten yksi huono malli ei kaada koko hakua.
 
 const { MODELS } = __m['models'];
-const { defaultFetch, store } = __m['util'];
+const { defaultFetch, store, partsIn } = __m['util'];
 
 const API_BASE = 'https://api.open-meteo.com/v1/forecast';
 
@@ -352,6 +352,8 @@ function buildUrl(lat, lon, id, { days = 7 } = {}) {
     hourly: HOURLY.join(','),
     models: id,
     timezone: 'auto',
+    // Aikaleimat UTC-sekunteina: paikallinen aika lasketaan itse aikavyöhyketietokannasta (kesä- ja talviaika oikein joka tunnille)
+    timeformat: 'unixtime',
     forecast_days: String(days),
     wind_speed_unit: 'ms',
   });
@@ -394,6 +396,33 @@ async function fetchJson(url, { fetchFn = defaultFetch, timeoutMs = 15000, noCac
   }
 }
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Aikasarja paikallisina ISO-aikoina ("2026-10-25T03:00"), joita muu sovellus käyttää avaimina.
+ * Unix-sekunnit (timeformat=unixtime) muunnetaan paikalliseksi ajaksi jokaiselle tunnille erikseen, joten kesäaikaan siirtyminen
+ * ja siitä palaaminen menevät oikein. Syksyllä toistuva paikallinen tunti (esim. klo 3 kahdesti) pidetään vain kerran: ensimmäinen
+ * esiintymä jää, ja toinen poistetaan kaikista muuttujista samasta kohdasta, jotta sarjat pysyvät samassa tahdissa.
+ * Merkkijonoina tulevat ajat (vanha muoto, esimerkkitila) käytetään sellaisenaan.
+ */
+function localTimeline(raw, tz, vars = {}) {
+  if (typeof raw[0] !== 'number') return raw;
+  const time = [];
+  const drop = new Set();
+  const seen = new Set();
+  raw.forEach((sec, i) => {
+    const p = partsIn(sec * 1000, tz);
+    const iso = `${p.y}-${pad2(p.m)}-${pad2(p.d)}T${pad2(p.h)}:${pad2(p.mi)}`;
+    if (seen.has(iso)) drop.add(i);
+    else {
+      seen.add(iso);
+      time.push(iso);
+    }
+  });
+  if (drop.size) for (const k of Object.keys(vars)) if (Array.isArray(vars[k])) vars[k] = vars[k].filter((_, i) => !drop.has(i));
+  return time;
+}
+
 function parseModelResponse(json, id) {
   const h = json?.hourly;
   if (!h || !Array.isArray(h.time) || !h.time.length) throw new ApiError('Vastauksessa ei ollut tuntidataa', { kind: 'parse' });
@@ -408,10 +437,12 @@ function parseModelResponse(json, id) {
   if (!t || !t.some((x) => x != null && Number.isFinite(x))) {
     throw new ApiError('Malli ei palauttanut lämpötiloja tälle paikalle', { kind: 'nodata' });
   }
+  const tz = json.timezone || 'UTC';
+  const time = localTimeline(h.time, tz, vars);
   return {
     id,
-    time: h.time,
-    tz: json.timezone || 'UTC',
+    time,
+    tz,
     utcOffset: json.utc_offset_seconds ?? 0,
     lat: json.latitude,
     lon: json.longitude,
@@ -556,7 +587,7 @@ function summarizeErrors(results) {
   const same = bad.every((r) => r.error === first.error);
   return same ? first.error : bad.map((r) => `${r.model.short}: ${r.error}`).join('; ');
 }
-return { API_BASE, HOURLY, BACKWARD, ApiError, buildUrl, parseModelResponse, fetchModel, fetchAll, summarizeErrors };
+return { API_BASE, HOURLY, BACKWARD, ApiError, buildUrl, localTimeline, parseModelResponse, fetchModel, fetchAll, summarizeErrors };
 })();
 
 // ---- sun.js ----
@@ -5508,6 +5539,7 @@ function composeConfidence(X, w) {
   const out = [];
   const level = f.spread < 2 ? 'melko samaa mieltä' : f.spread < 4 ? 'osittain samaa mieltä' : 'selvästi eri mieltä';
   out.push(`Mallit ovat ${w.label} ${level}: lämpötilaennusteiden hajonta on keskimäärin ${fmtNum(f.spread, 1)}° (${fc.modelsUsed}/${fc.modelsTotal} mallia käytössä).`);
+  out.push('Hajonta kertoo mallien yksimielisyydestä, ei siitä, kuinka hyvin ennusteet ovat aiemmin osuneet: samaa mieltä olevat mallit voivat erehtyä yhdessä.');
   if (stats.n >= 3) out.push(...agreementLines(stats, t.from === t.to).slice(1));
   const dev = stats.rows
     .map((r) => ({ r, d: r.tmax == null ? 0 : Math.abs(r.tmax - f.tmax) }))
@@ -6796,7 +6828,7 @@ function syntheticRadarMaps(nowMs = Date.now()) {
 }
 
 /** Rakentaa Open-Meteon muotoisen vastauksen yhdelle mallille. */
-function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz = 'Europe/Helsinki', scenario = 'mixed' }) {
+function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz = 'Europe/Helsinki', scenario = 'mixed', unixtime = false }) {
   const startDate = localNow(nowMs, tz).date;
   const start = zonedToUtcMs(startDate + 'T00:00', tz);
   const rand = rng(hashStr(modelId));
@@ -6816,7 +6848,7 @@ function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz
   for (let i = 0; i < days * 24; i++) {
     const ms = start + i * 3600000;
     const ln = localNow(ms, tz);
-    hourly.time.push(ln.iso.slice(0, 13) + ':00');
+    hourly.time.push(unixtime ? Math.round(ms / 1000) : ln.iso.slice(0, 13) + ':00'); // unixtime: kuten oikea rajapinta (timeformat=unixtime)
     if (i >= horizon || outsideNordic) {
       keys.forEach((k) => hourly[k].push(null));
       continue;
@@ -6869,7 +6901,7 @@ function syntheticResponse({ lat, lon, modelId, nowMs = Date.now(), days = 7, tz
     timezone: tz,
     timezone_abbreviation: tz === 'UTC' ? 'GMT' : 'EET',
     elevation: 12,
-    hourly_units: { time: 'iso8601', temperature_2m: '°C', precipitation: 'mm', wind_speed_10m: 'm/s' },
+    hourly_units: { time: unixtime ? 'unixtime' : 'iso8601', temperature_2m: '°C', precipitation: 'mm', wind_speed_10m: 'm/s' },
     hourly,
   };
 }
@@ -7021,6 +7053,7 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
           nowMs: nowMs ?? Date.now(),
           days: +url.searchParams.get('forecast_days') || 7,
           scenario,
+          unixtime: url.searchParams.get('timeformat') === 'unixtime',
         }),
       );
     }
@@ -7399,7 +7432,8 @@ function daySlippery(fc, d) {
 
 // ---------- Varmuus ----------
 
-const WORD = { high: 'luotettava', mid: 'melko luotettava', low: 'epävarma', single: 'vain yksi malli' };
+// Mittari on mallien yksimielisyys, ei mitattu osuvuus: sanat kertovat sen, eivätkä lupaa luotettavuutta, jota ei ole verrattu havaintoihin.
+const WORD = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli' };
 const AGREE = { high: 'mallit samaa mieltä', mid: 'mallit osin eri mieltä', low: 'mallit eri mieltä', single: 'vain yksi malli vastasi' };
 
 /** Yhden mallin keskimääräinen poikkeama yhdistelmästä välillä from..to. null, jos mallilla ei ole dataa välille. */
@@ -7463,7 +7497,7 @@ function certaintyInfo(fc, results, nowMs) {
   const tomorrow = a >= 0 ? certFor(fc, results, a, b, Math.max(0, a - tw.idx)) : null;
   const l1 = today.level === 'single' ? 'Vain yksi malli vastasi.' : `Tänään ${today.word}.`;
   let l2 = '';
-  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level && today.level === 'high' ? 'Huomennakin luotettava.' : `Huomenna ${tomorrow.word}.`;
+  if (tomorrow && tomorrow.level !== 'single') l2 = tomorrow.level === today.level ? `Huomennakin ${tomorrow.word.replace(/^mallit /, '')}.` : `Huomenna ${tomorrow.word}.`;
   return { today, tomorrow, l1, l2 };
 }
 
@@ -8353,7 +8387,7 @@ function certPageHtml({ fc, results, nowMs, obs = null }) {
     obsCard = `<div class="glass cert-c obs"><b>Havainto · ${esc(verdict)}</b><span>${esc(`${obs.name || 'Lähin asema'}${Number.isFinite(obs.km) ? ` (${Math.round(obs.km)} km)` : ''} mittasi ${fmtTemp(obs.value, { digits: 1 })} klo ${at}. SääÄly: ${fmtTemp(s.temp, { digits: 1 })}, ero ${fmtNum(Math.abs(diff), 1)}°.`)}</span><small>Ilmatieteen laitoksen avoin data</small></div>`;
   }
   return `<p class="kick">Varmuus</p><h2 class="hl"><b>${esc(ci.l1)}</b> <span>${esc(ci.l2)}</span></h2>
-    <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä varmempi ennuste.</p>
+    <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä yksimielisempiä mallit ovat. Yksimielisyys ei takaa osumaa: kun mallit ovat eri mieltä, kannattaa varautua useampaan vaihtoehtoon.</p>
     ${pearlsHtml(ci.today, 'Tänään')}${card(ci.today, 'Tänään')}
     ${obsCard}
     ${ci.tomorrow ? pearlsHtml(ci.tomorrow, 'Huomenna') + card(ci.tomorrow, 'Huomenna') : ''}`;
@@ -10059,8 +10093,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.0.0';
-const BUILD = 'cf6a46e2b4'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.0.1';
+const BUILD = '250a1da5f9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

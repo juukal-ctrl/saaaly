@@ -127,14 +127,15 @@ test('varmuus: sama mittari tänään ja huomenna, ei ristiriitaisia sanoja', ()
   fc.modelsUsed = 7;
   fc.modelsTotal = 7;
   const c = certaintyInfo(fc, [], at(13, 0));
-  assert.equal(c.l1, 'Tänään luotettava.');
-  assert.equal(c.l2, 'Huomennakin luotettava.');
+  assert.equal(c.l1, 'Tänään mallit samaa mieltä.');
+  assert.equal(c.l2, 'Huomennakin samaa mieltä.');
   assert.equal(c.today.agree, 'mallit samaa mieltä');
   const wide = mkWet(72, () => false, { sdT: 3.5, sdW: 0.5 });
   wide.modelsUsed = 7;
   wide.modelsTotal = 7;
   const w = certaintyInfo(wide, [], at(13, 0));
-  assert.equal(w.l1, 'Tänään epävarma.');
+  assert.equal(w.l1, 'Tänään mallit eri mieltä.');
+  assert.equal(w.l2, 'Huomennakin eri mieltä.');
   assert.doesNotMatch(JSON.stringify(w), /epävarma varmuus/);
 });
 

@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.0.0)
+# SääÄly – AI Weather (versio 1.0.1)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -84,6 +84,22 @@ Paikka, asetukset ja välimuisti tallentuvat vain tämän laitteen selaimeen. Fo
 
 Sääennusteet sekä ilmanlaatu ja siitepöly: Open-Meteo.com (CC BY 4.0; ilmanlaatu CAMS / Copernicus). Havainnot ja varoitukset: Ilmatieteen laitos (CC BY 4.0). Tutkaennuste: MET Norway. Tutkakartta: RainViewer (henkilökohtainen käyttö, lähdemaininta kartalla). Pohjakartta: Natural Earth. Paikkahaku: Open-Meteo / GeoNames. Paikannimet: BigDataCloud ja © OpenStreetMap-tekijät.
 
+## Käyttöehdot ja lisenssit
+
+SääÄly on maksuton, mainokseton henkilökohtainen sovellus, ja nykyiset lähteet sopivat siihen. **Kaupallinen käyttö** (maksullinen sovellus, mainokset, yrityskäyttö) vaatii muutoksia. Alla on tiivistelmä; ehdot muuttuvat, joten tarkista ne palvelun omalta sivulta ennen kuin käyttötarkoitus muuttuu.
+
+| Lähde | Ehdot lyhyesti | Vaaditaan nyt | Kaupallisessa käytössä |
+|---|---|---|---|
+| Open-Meteo (ennusteet, kartan pilvet, paikkahaku, ilmanlaatu) | Ilmainen rajapinta vain ei-kaupalliseen käyttöön ja kohtuullisilla kutsumäärillä; data CC BY 4.0 | Maininta "Open-Meteo.com" (Tiedot-paneeli, README) | Maksullinen tilaus tai oma Open-Meteo-palvelin |
+| CAMS / Copernicus (ilmanlaatu ja siitepöly Open-Meteon kautta) | Copernicus-lisenssi, vapaa käyttö lähdemaininnalla | Maininta | Sama |
+| Ilmatieteen laitos (varoitukset, havainnot) | CC BY 4.0 | Maininta "Ilmatieteen laitos" | Sama |
+| MET Norway (tutkaennuste) | CC BY 4.0 / NLOD; palvelu edellyttää tunnistettavaa sovellusta ja kohtuullisia kutsumääriä | Maininta | Sama; suuret kutsumäärät oman välimuistipalvelimen kautta |
+| RainViewer (tutkakartta) | Ilmainen rajapinta henkilökohtaiseen ja ei-kaupalliseen käyttöön | Maininta kartalla | Ei käy: vaihdettava esimerkiksi Ilmatieteen laitoksen tai MET Norwayn tutkakuviin |
+| BigDataCloud (paikan nimi sijainnista) | Ilmainen selainrajapinta laitteen omalle sijainnille | – | Tarkistettava tai vaihdettava |
+| Nominatim / OpenStreetMap (varalla) | Kohtuullinen käyttö (enintään 1 kutsu/s), ODbL | Maininta "© OpenStreetMap-tekijät" | Oma palvelin tai kaupallinen palvelu |
+| Gemini (valinnainen) | Käyttäjän oma avain ja Googlen ehdot | – | Sovelluksen oma sopimus Googlen kanssa |
+| Natural Earth (pohjakartta), Inter (fontti) | Public domain; SIL Open Font License | Fontin lisenssi mukana (`inter-OFL.txt`) | Sama |
+
 ## Varoituspeili (GitHub Actions)
 
 Ilmatieteen laitoksen varoitussyöte (`alerts.fmi.fi`) ei salli selaimen suoraa hakua (CORS), joten repossa on ajo `.github/workflows/mirror-warnings.yml`: se hakee syötteen, `src/tools/mirror-warnings.mjs` tiivistää sen ja tulos tallentuu haaraan `warnings-data` tiedostoksi `warnings.json`. Sovellus lukee sen ja valitsee omaa paikkaa koskevat varoitukset laitteella. Haara tehdään joka kerta yhdeksi commitiksi, joten historia ei kasva.
@@ -109,13 +125,15 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 
 ```
 cd src
-node --test tests/*.test.js            # yksikkötestit (285 kpl)
-node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion
+node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
+node --test tests/*.test.js            # yksikkötestit (292 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
 python3 tools/e2e.py                   # selaintestit (55 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
 cd .. && git add -A && git commit && git push
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`, "Testit") ajaa saman jokaisessa pushissa ja pull requestissa: build, yksikkötestit kolmessa aikavyöhykkeessä, tarkistus että juuren tiedostot vastaavat `src/`-kansiota, ja selaintestit. Jotta rikkinäinen muutos ei pääse julkaisuun, ota käyttöön haarasuojaus: **Settings → Branches → main → Require status checks to pass** ja valitse *Testit*.
 
 Esikatselu esimerkkidatalla: `node tools/build.mjs` tekee tiedoston `src/esikatselu.html`, joka toimii ilman verkkoa. Osoitteen perään voi lisätä `?demo=rain`, `snow`, `thunder`, `fog` tai `clear` ja ajan, esimerkiksi `&at=2026-10-14T23:30:00%2B03:00`.
 

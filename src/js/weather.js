@@ -3,7 +3,7 @@
 // virhettä, joten yksi huono malli ei kaada koko hakua.
 
 import { MODELS } from './models.js';
-import { defaultFetch, store } from './util.js';
+import { defaultFetch, store, partsIn } from './util.js';
 
 export const API_BASE = 'https://api.open-meteo.com/v1/forecast';
 
@@ -47,6 +47,8 @@ export function buildUrl(lat, lon, id, { days = 7 } = {}) {
     hourly: HOURLY.join(','),
     models: id,
     timezone: 'auto',
+    // Aikaleimat UTC-sekunteina: paikallinen aika lasketaan itse aikavyöhyketietokannasta (kesä- ja talviaika oikein joka tunnille)
+    timeformat: 'unixtime',
     forecast_days: String(days),
     wind_speed_unit: 'ms',
   });
@@ -89,6 +91,33 @@ async function fetchJson(url, { fetchFn = defaultFetch, timeoutMs = 15000, noCac
   }
 }
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Aikasarja paikallisina ISO-aikoina ("2026-10-25T03:00"), joita muu sovellus käyttää avaimina.
+ * Unix-sekunnit (timeformat=unixtime) muunnetaan paikalliseksi ajaksi jokaiselle tunnille erikseen, joten kesäaikaan siirtyminen
+ * ja siitä palaaminen menevät oikein. Syksyllä toistuva paikallinen tunti (esim. klo 3 kahdesti) pidetään vain kerran: ensimmäinen
+ * esiintymä jää, ja toinen poistetaan kaikista muuttujista samasta kohdasta, jotta sarjat pysyvät samassa tahdissa.
+ * Merkkijonoina tulevat ajat (vanha muoto, esimerkkitila) käytetään sellaisenaan.
+ */
+export function localTimeline(raw, tz, vars = {}) {
+  if (typeof raw[0] !== 'number') return raw;
+  const time = [];
+  const drop = new Set();
+  const seen = new Set();
+  raw.forEach((sec, i) => {
+    const p = partsIn(sec * 1000, tz);
+    const iso = `${p.y}-${pad2(p.m)}-${pad2(p.d)}T${pad2(p.h)}:${pad2(p.mi)}`;
+    if (seen.has(iso)) drop.add(i);
+    else {
+      seen.add(iso);
+      time.push(iso);
+    }
+  });
+  if (drop.size) for (const k of Object.keys(vars)) if (Array.isArray(vars[k])) vars[k] = vars[k].filter((_, i) => !drop.has(i));
+  return time;
+}
+
 export function parseModelResponse(json, id) {
   const h = json?.hourly;
   if (!h || !Array.isArray(h.time) || !h.time.length) throw new ApiError('Vastauksessa ei ollut tuntidataa', { kind: 'parse' });
@@ -103,10 +132,12 @@ export function parseModelResponse(json, id) {
   if (!t || !t.some((x) => x != null && Number.isFinite(x))) {
     throw new ApiError('Malli ei palauttanut lämpötiloja tälle paikalle', { kind: 'nodata' });
   }
+  const tz = json.timezone || 'UTC';
+  const time = localTimeline(h.time, tz, vars);
   return {
     id,
-    time: h.time,
-    tz: json.timezone || 'UTC',
+    time,
+    tz,
     utcOffset: json.utc_offset_seconds ?? 0,
     lat: json.latitude,
     lon: json.longitude,

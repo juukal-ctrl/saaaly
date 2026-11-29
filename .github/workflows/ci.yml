@@ -1,0 +1,69 @@
+# Testit jokaiselle muutokselle: yksikkötestit kolmessa aikavyöhykkeessä, build, julkaistujen tiedostojen vastaavuus lähdekoodiin
+# ja selaintestit. GitHub Pages julkaisee main-haaran juuren, joten tämä ajo kertoo, onko julkaistava versio kunnossa.
+# Jotta rikkinäinen muutos ei pääse mainiin, ota käyttöön haarasuojaus: Settings → Branches → main → Require status checks → "Testit".
+name: Testit
+
+on:
+  push:
+    branches: [main, 'ccr-**']
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Testit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Build ensin: deploy.test.js tarkistaa julkaise/-kansion, jonka build tekee
+      - name: Build
+        run: node tools/build.mjs
+
+      - name: Yksikkötestit (UTC, Helsinki, New York)
+        run: |
+          set -e
+          for tz in UTC Europe/Helsinki America/New_York; do
+            echo "::group::TZ=$tz"
+            TZ=$tz node --test tests/*.test.js
+            echo "::endgroup::"
+          done
+
+      - name: Julkaistut tiedostot vastaavat lähdekoodia
+        run: |
+          node tools/publish.mjs
+          changed="$(git -C .. status --porcelain -- . ':!src')"
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error title=Julkaisu vanhentunut::Repon juuren tiedostot eivät vastaa src/-kansiota. Aja: cd src && node tools/build.mjs && node tools/publish.mjs"
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Asenna Playwright ja Chromium
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+
+      - name: Selaintestit
+        run: python tools/e2e.py
