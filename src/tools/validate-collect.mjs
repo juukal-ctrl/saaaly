@@ -113,20 +113,24 @@ export async function fetchObservations(fetchFn, stations, startMs, endMs, warn)
  * vertailuaseman avaimella, jotta parit ennusteisiin säilyvät. Löydetty tunniste kerrotaan varoituksena, jotta STATIONS voidaan korjata.
  */
 export async function fillNearest(fetchFn, stations, obs, startMs, endMs, warn) {
+  const has = (o) => o && Object.values(o.h || {}).some((row) => row.some((v) => v != null));
   for (const st of stations) {
-    const has = (o) => o && Object.values(o.h || {}).some((row) => row.some((v) => v != null));
     if (has(obs[st.fmisid])) continue;
     try {
       const got = parseObsSeries(await getText(fetchFn, obsNearestUrl(st.lat, st.lon, startMs, endMs)));
-      const [id, o] = Object.entries(got).find(([, v]) => has(v)) || [];
-      if (!o) continue;
-      const d = o.lat != null ? Math.round(km(st.lat, st.lon, o.lat, o.lon)) : null;
-      if (d != null && d > 15) {
-        warn(`${st.name} (${st.fmisid}): lähin havaintoasema ${o.name || id} (${id}) on ${d} km päässä, ei käytetä`);
+      // Lähin asema, jolla on dataa (ei sama tyhjä tunniste), enintään NEAREST_KM päässä
+      const cands = Object.entries(got)
+        .filter(([id, v]) => Number(id) !== st.fmisid && has(v))
+        .map(([id, v]) => ({ id, o: v, d: v.lat != null ? km(st.lat, st.lon, v.lat, v.lon) : Infinity }))
+        .sort((a, b) => a.d - b.d);
+      const best = cands[0];
+      if (!best || best.d > NEAREST_KM) {
+        const list = Object.entries(got).map(([id, v]) => `${v.name || '?'} ${id}${v.lat != null ? ` ${Math.round(km(st.lat, st.lon, v.lat, v.lon))} km` : ''}${has(v) ? '' : ' (tyhjä)'}`).join(', ');
+        warn(`${st.name} (${st.fmisid}): ei korvaavaa havaintoasemaa ${NEAREST_KM} km sisällä; lähimmät: ${list || 'ei yhtään'}`);
         continue;
       }
-      obs[st.fmisid] = o;
-      warn(`${st.name}: tunnisteella ${st.fmisid} ei havaintoja, käytetään lähintä asemaa ${o.name || id} (fmisid ${id}${d != null ? `, ${d} km` : ''}); päivitä STATIONS`);
+      obs[st.fmisid] = best.o;
+      warn(`${st.name}: tunnisteella ${st.fmisid} ei havaintoja, käytetään asemaa ${best.o.name || best.id} (fmisid ${best.id}, ${Math.round(best.d)} km, ${best.o.lat}, ${best.o.lon}); päivitä STATIONS`);
     } catch (e) {
       warn(`${st.name}: lähimmän aseman haku epäonnistui (${e?.message || e})`);
     }
@@ -190,6 +194,7 @@ export function dirBytes(dir) {
  * Yksi keräysajo. fetchFn korvattavissa (testit ja --demo). Palauttaa { wrote, stats, warnings }.
  * wrote = false: mitään uutta ei saatu, eikä kansioon koskettu.
  */
+const NEAREST_KM = 25; // korvaava havaintoasema enintään näin kaukana ennustepisteestä
 const RETRY_PASSES = 2; // uusintakierrokset epäonnistuneille malleille
 const RETRY_WAIT_MS = 15000; // tauko ennen uusintaa (kasvaa kierroksittain)
 

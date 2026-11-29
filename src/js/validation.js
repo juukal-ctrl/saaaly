@@ -133,11 +133,11 @@ export const OBS_PARAMS = ['t2m', 'r_1h', 'ws_10min']; // tallennusjärjestys: [
 const isoMin = (ms) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
 
 /** Usean aseman tuntihavainnot (timevaluepair). fmisid voi toistua; timestep=60 antaa arvot tasatunneilta. */
-/** Lähimmän aseman havainnot koordinaateista (latlon + maxlocations=1): varahaku, jos asematunniste ei palauta mitään. */
-export function obsNearestUrl(lat, lon, startMs, endMs) {
+/** Lähimpien asemien havainnot koordinaateista (latlon + maxlocations): varahaku, jos asematunniste ei palauta mitään. */
+export function obsNearestUrl(lat, lon, startMs, endMs, maxLocations = 5) {
   const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
   q.set('latlon', `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`);
-  q.set('maxlocations', '1');
+  q.set('maxlocations', String(maxLocations));
   q.set('parameters', OBS_PARAMS.join(','));
   q.set('timestep', '60');
   q.set('starttime', isoMin(startMs));

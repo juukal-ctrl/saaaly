@@ -3424,11 +3424,11 @@ const OBS_PARAMS = ['t2m', 'r_1h', 'ws_10min']; // tallennusjärjestys: [lämpö
 const isoMin = (ms) => new Date(ms).toISOString().slice(0, 16) + ':00Z';
 
 /** Usean aseman tuntihavainnot (timevaluepair). fmisid voi toistua; timestep=60 antaa arvot tasatunneilta. */
-/** Lähimmän aseman havainnot koordinaateista (latlon + maxlocations=1): varahaku, jos asematunniste ei palauta mitään. */
-function obsNearestUrl(lat, lon, startMs, endMs) {
+/** Lähimpien asemien havainnot koordinaateista (latlon + maxlocations): varahaku, jos asematunniste ei palauta mitään. */
+function obsNearestUrl(lat, lon, startMs, endMs, maxLocations = 5) {
   const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'getFeature', storedquery_id: 'fmi::observations::weather::timevaluepair' });
   q.set('latlon', `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`);
-  q.set('maxlocations', '1');
+  q.set('maxlocations', String(maxLocations));
   q.set('parameters', OBS_PARAMS.join(','));
   q.set('timestep', '60');
   q.set('starttime', isoMin(startMs));
@@ -11430,7 +11430,7 @@ const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
 const VERSION = '1.1.0';
-const BUILD = '8315a14acf'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const BUILD = '1b67df4f44'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
