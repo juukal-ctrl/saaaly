@@ -91,11 +91,15 @@
   </div>
   <div class="mv-panel">
     <p class="mv-status" role="status" aria-live="polite" hidden></p>
+    <p class="mv-time" aria-hidden="true"></p>
     <div class="mv-timeline">
       <button class="mv-play" type="button" data-mv="play" aria-label="Toista" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pl" d="M8 5.5v13l10.5-6.5z"/><path class="pa" d="M8 5.5h3v13H8zM13.5 5.5h3v13h-3z"/></svg></button>
-      <input class="mv-range" type="range" min="0" max="0" step="1" value="0" aria-label="Ajankohta">
-      <span class="mv-time" aria-hidden="true"></span>
+      <div class="mv-track">
+        <input class="mv-range" type="range" min="0" max="0" step="1" value="0" aria-label="Ajankohta">
+        <div class="mv-segs" aria-hidden="true" hidden></div>
+      </div>
     </div>
+    <div class="mv-segl" aria-hidden="true" hidden></div>
     <div class="mv-legend" aria-hidden="true"></div>
     <p class="mv-attr"></p>
   </div>

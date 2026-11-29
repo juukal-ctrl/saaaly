@@ -1,6 +1,6 @@
 """Päästä päähän -testit oikealla selaimella (Chromium). Verkkokutsut korvataan esimerkkidatalla,
 mutta sovellus käyttää tavallista fetch-polkua. Käyttö: python3 tools/e2e.py"""
-import datetime, functools, http.server, json, os, pathlib, re, subprocess, sys, threading
+import base64, datetime, functools, http.server, json, os, pathlib, re, subprocess, sys, threading
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
 
@@ -60,6 +60,8 @@ def data_route(route):
     if req.method == 'OPTIONS':
         return route.fulfill(status=204, headers=CORS)
     m = mock_data(req.url)
+    if 'b64' in m:  # esimerkkitilan tutkakuva (PNG)
+        return route.fulfill(status=m['status'], headers={**CORS, 'content-type': m['type']}, body=base64.b64decode(m['b64']))
     route.fulfill(status=m['status'], headers=CORS, body=m['body'])
 
 def gemini_route(route):
@@ -88,7 +90,7 @@ def gemini_route(route):
 def other_route(route):
     route.fulfill(status=403, headers=CORS, body='{"error":{"message":"estetty testissä"}}')
 
-DATA_RX = re.compile(r'https://(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|air-quality-api\.open-meteo\.com|api\.bigdatacloud\.net|api\.met\.no|raw\.githubusercontent\.com|opendata\.fmi\.fi|api\.rainviewer\.com)/')
+DATA_RX = re.compile(r'https://(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|air-quality-api\.open-meteo\.com|api\.bigdatacloud\.net|api\.met\.no|raw\.githubusercontent\.com|opendata\.fmi\.fi|openwms\.fmi\.fi|api\.rainviewer\.com)/')
 TILE_RX = re.compile(r'https://tilecache\.rainviewer\.com/')
 tile_log = []
 
@@ -131,9 +133,9 @@ def check(name, fn):
             except Exception:
                 pass
 
-def new_page(browser, geo=True, width=412, height=915):
+def new_page(browser, geo=True, width=412, height=915, **extra):
     ctx = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1, is_mobile=True, has_touch=True, locale='fi-FI', timezone_id='Europe/Helsinki',
-                              geolocation={'latitude': TURKU[0], 'longitude': TURKU[1]} if geo else None, permissions=['geolocation'] if geo else [])
+                              geolocation={'latitude': TURKU[0], 'longitude': TURKU[1]} if geo else None, permissions=['geolocation'] if geo else [], **extra)
     ctx.clock.set_fixed_time(NOW_ISO)
     install(ctx)
     page = ctx.new_page()
@@ -306,27 +308,63 @@ with sync_playwright() as pw:
         page.wait_for_function(f"() => {CUBE_REST} && window.__saaaly.state.page === 0", timeout=3000)
     check('sivukuutio: vaakaveto kääntää ja jatkaa ympäri, lyhyt veto palaa, veto ei ole napautus, takaisin palaa kotiin', t_cube)
 
+    MAP_DEBUG = "window.__saaaly.map.debug()"
+    SET_RANGE = "(v) => { const r = document.querySelector('.mv-range'); r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true })); }"
+    RADAR_READY = "() => { const d = window.__saaaly.map && window.__saaaly.map.debug(); return d && d.base && d.obs > 0 && d.obsOk === d.obs && d.ncState === 'done' && d.m15 > 0; }"
+    FMI_RX = re.compile(r'^https://openwms\.fmi\.fi/geoserver/wms\?service=WMS&version=1\.3\.0&request=GetMap&layers=Radar:suomi_dbz_eureffin&styles=&crs=EPSG:3857&bbox=\d+,\d+,\d+,\d+&width=\d+&height=\d+&format=image/png&transparent=true&time=2026-10-14T1[4-6]:[0-5][05]:00Z$')
+
     def t_map():
         goto_page(page, 0)
         tile_log.clear()
+        n0 = len(net_log)
         page.click('.map-btn')
-        page.wait_for_function("() => { const d = window.__saaaly.map && window.__saaaly.map.debug(); return d && d.frames === 7 && d.tilesOk > 0 && d.base; }", timeout=10000)
         expect(page.locator('#mapView')).to_be_visible()
-        assert tile_log and all(re.search(r'/v2/radar/demo\d+/256/\d/\d+/\d+/2/1_0\.png$', u) for u in tile_log), tile_log[:3]
-        assert len(set(tile_log)) <= 7 * 12, f'liikaa tiilihakuja: {len(set(tile_log))}'
-        assert page.evaluate("window.__saaaly.map.debug().map") == 'nordic'
-        set_range = "(v) => { const r = document.querySelector('.mv-range'); r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true })); }"
-        page.evaluate(set_range, 6)
-        expect(page.locator('.mv-time')).to_have_text(re.compile(r'^klo \d{1,2}\.\d\d · uusin'))
+        page.wait_for_function(RADAR_READY, timeout=20000)
+        d = page.evaluate(MAP_DEBUG)
+        fmi = [u for u in net_log[n0:] if 'openwms.fmi.fi' in u]
+        assert fmi and all(FMI_RX.match(u) for u in fmi), fmi[:2]
+        assert len(set(fmi)) == 25 and d['fmiReq'] == 25, f'tutkakuvia {len(set(fmi))} / {d["fmiReq"]}'
+        assert not tile_log, 'Suomessa ei pidä hakea RainViewerin tiiliä'
+        assert d['src'] == 'fmi' and d['map'] == 'nordic', d
+        # Yksi aikajana: havainnot 2 h (5 min), tutkaennuste 2 h (5 min) ja malliennuste 48 h asti
+        assert d['segs'][:2] == ['obs:25', 'nowcast:24'] and d['segs'][2].startswith('model:'), d['segs']
+        assert d['first'] <= NOW_MS - 115 * 60000 and d['last'] >= NOW_MS + 47 * 3600000, (d['first'], d['last'])
+        assert page.evaluate("+document.querySelector('.mv-range').max") == d['steps'] - 1
+        # Tutkaennuste on laskettu: kaikki 24 askelta, niissä on sadetta, ja liike on itään kuten esimerkkisäässä
+        assert d['nc'] == 24 and d['ncCover'] > 0.01, d
+        assert d['motion'][0] > 10 and d['motion'][2] >= 3, d['motion']
+        expect(page.locator('.mv-segl .sl')).to_have_text(['Havainto', 'Tutkaennuste', 'Malliennuste'])
+        expect(page.locator('.mv-segs .sg-now')).to_have_text('nyt')
+        page.evaluate(SET_RANGE, 24)
+        expect(page.locator('.mv-time')).to_have_text('klo 19.55 · uusin havainto')
+        expect(page.locator('.mv-range')).to_have_attribute('aria-valuetext', 'klo 19.55 · uusin havainto')
         assert not page.evaluate("window.__saaaly.map.debug().playing"), 'liukusäädin ei pysäyttänyt toistoa'
-        page.evaluate(set_range, 0)
-        expect(page.locator('.mv-time')).to_have_text(re.compile(r'^klo \d{1,2}\.\d\d · 2 t( \d+ min)? sitten$'))
+        page.evaluate(SET_RANGE, 0)
+        expect(page.locator('.mv-time')).to_have_text('klo 17.55 · havainto')
+        page.evaluate(SET_RANGE, 25 + 11)
+        expect(page.locator('.mv-time')).to_have_text('klo 20.55 · tutkaennuste +50 min')
+        expect(page.locator('.mv-attr')).to_contain_text('Tutkaennuste (laskettu tutkan liikkeestä)')
+        expect(page.locator('.mv-segl .sl.on')).to_have_text('Tutkaennuste')
+        assert page.evaluate("window.__saaaly.map.debug().ready"), 'tutkaennusteen kuva puuttuu'
+        page.evaluate(SET_RANGE, 25 + 24)
+        expect(page.locator('.mv-time')).to_have_text('klo 22 · malliennuste')
+        expect(page.locator('.mv-segl .sl.on')).to_have_text('Malliennuste')
+        page.wait_for_function("() => window.__saaaly.map.debug().ready", timeout=5000)
+        page.evaluate(SET_RANGE, d['steps'] - 1)
+        expect(page.locator('.mv-time')).to_have_text('pe klo 20 · malliennuste')
+        page.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.ready && d.modelHours === 49; }", timeout=10000)  # tunnit 25–48 haetaan vasta tarvittaessa
+        grid_calls = [u for u in net_log[n0:] if u.startswith('https://api.open-meteo.com/') and ',' in u.split('latitude=')[1].split('&')[0]]
+        assert any('minutely_15=precipitation,snowfall' in u for u in grid_calls) and any('forecast_hours=49' in u for u in grid_calls), grid_calls
+        page.click('[data-mv="play"]')
+        page.wait_for_function("() => window.__saaaly.map.debug().playing")
+        page.click('[data-mv="play"]')
         page.click('[data-mv="tab"][data-tab="cloud"]')
         page.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.tab === 'cloud' && d.grid > 100 && d.hours === 25; }", timeout=10000)
+        expect(page.locator('.mv-segs')).to_be_hidden()
         multi = [u for u in net_log if u.startswith('https://api.open-meteo.com/') and ',' in u.split('latitude=')[1].split('&')[0]]
         assert multi, 'pilviennusteen monen pisteen hakua ei tehty'
         expect(page.locator('.mv-time')).to_have_text('nyt')
-        page.evaluate(set_range, 5)
+        page.evaluate(SET_RANGE, 5)
         expect(page.locator('.mv-time')).to_have_text(re.compile(r'^(tänään|huomenna) klo \d{1,2}$'))
         km0 = page.evaluate("window.__saaaly.map.debug().km")
         page.click('[data-mv="zoom-in"]')
@@ -355,7 +393,50 @@ with sync_playwright() as pw:
         page.wait_for_function(f"() => {CUBE_REST} && window.__saaaly.state.page === 0", timeout=3000)
         bad = [e for e in page.errors if 'Content Security Policy' in e or 'Refused' in e]
         assert not bad, bad
-    check('kartta: tutka ja pilvet avautuvat alapalkista, aikajana ja lähennys toimivat, sulkeutuu ×:stä ja takaisin-eleellä', t_map)
+    check('kartta: tutka (havainnot, tutkaennuste ja malliennuste yhdellä aikajanalla) ja pilvet avautuvat alapalkista, lähennys toimii, sulkeutuu ×:stä ja takaisin-eleellä', t_map)
+
+    ctx14, page14 = new_page(browser, width=360, height=740, reduced_motion='reduce')
+    def t_map_narrow():
+        page14.goto(BASE)
+        ready(page14)
+        page14.click('.map-btn')
+        page14.wait_for_function(RADAR_READY, timeout=20000)
+        assert not page14.evaluate("window.__saaaly.map.debug().playing"), 'vähennetty liike: aikajana ei saa toistua itsestään'
+        steps = page14.evaluate(MAP_DEBUG)['steps']
+        for i in (0, 25 + 23, 25 + 24, steps - 1):
+            page14.evaluate(SET_RANGE, i)
+            page14.wait_for_function("() => window.__saaaly.map.debug().ready", timeout=10000)
+            info = page14.evaluate("(() => { const t = document.querySelector('.mv-time'); const p = document.querySelector('.mv-panel').getBoundingClientRect(); const l = [...document.querySelectorAll('.mv-segl .sl')].map((e) => e.getBoundingClientRect()); return { sw: document.documentElement.scrollWidth, iw: innerWidth, cut: t.scrollWidth > t.clientWidth, right: p.right, labels: l.length === 3 && l.every((r) => r.right <= p.right && r.width > 0) }; })()")
+            assert info['sw'] <= info['iw'] and info['right'] <= 360 and not info['cut'] and info['labels'], (i, info)
+        expect(page14.locator('.mv-time')).to_have_text('pe klo 20 · malliennuste')
+        page14.keyboard.press('Escape')
+        expect(page14.locator('#mapView')).to_be_hidden()
+        real = [e for e in page14.errors if 'Failed to load resource' not in e]
+        assert not real, real[:3]
+    check('kartta 360 px: aikajana ja tekstit mahtuvat, vähennetty liike ei toista, Esc sulkee, ei konsolivirheitä', t_map_narrow)
+    ctx14.close()
+
+    ctx15, page15 = new_page(browser)
+    fmi_calls = []
+    ctx15.route(re.compile(r'https://openwms\.fmi\.fi/'), lambda r: (fmi_calls.append(r.request.url), r.abort('failed')))
+    def t_map_fallback():
+        page15.goto(BASE)
+        ready(page15)
+        tile_log.clear()
+        page15.click('.map-btn')
+        page15.wait_for_function("() => { const d = window.__saaaly.map && window.__saaaly.map.debug(); return d && d.src === 'rv' && d.obs === 13 && d.tilesOk > 0 && d.ncState === 'done'; }", timeout=20000)
+        assert 1 <= len(fmi_calls) <= 2, f'Ilmatieteen laitoksen kuvaa yritettiin {len(fmi_calls)} kertaa'
+        assert tile_log and all(re.search(r'/v2/radar/demo\d+/256/\d/\d+/\d+/2/1_0\.png$', u) for u in tile_log), tile_log[:3]
+        assert len(set(tile_log)) <= 13 * 12, f'liikaa tiilihakuja: {len(set(tile_log))}'
+        d = page15.evaluate(MAP_DEBUG)
+        assert d['segs'][:2] == ['obs:13', 'nowcast:24'], d['segs']
+        page15.evaluate(SET_RANGE, 12)
+        expect(page15.locator('.mv-time')).to_have_text(re.compile(r'^klo \d{1,2}\.\d0 · uusin havainto$'))
+        expect(page15.locator('.mv-attr')).to_contain_text('RainViewer')
+        page15.click('[data-mv="close"]')
+        expect(page15.locator('#mapView')).to_be_hidden()
+    check('kartta: jos Ilmatieteen laitoksen tutka ei vastaa, käytetään RainViewerin kuvia (10 min) ja ennuste lasketaan niistä', t_map_fallback)
+    ctx15.close()
 
     def t_day():
         goto_page(page, 2)

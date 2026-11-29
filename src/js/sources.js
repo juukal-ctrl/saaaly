@@ -36,17 +36,17 @@ export const SOURCE_INFO = {
   },
   radarmap: {
     name: 'Tutkakartta',
-    provider: 'RainViewer',
-    url: 'https://www.rainviewer.com',
-    license: 'Henkilökohtainen käyttö, lähdemaininta',
-    note: 'Havaittu sade kartalla viimeisen kahden tunnin ajalta (kehys 20 minuutin välein). Haetaan vain, kun avaat kartan.',
+    provider: 'Ilmatieteen laitos (Suomi), RainViewer (muualla)',
+    url: 'https://openwms.fmi.fi/geoserver/wms',
+    license: 'CC BY 4.0 (Ilmatieteen laitos); RainViewer: henkilökohtainen käyttö, lähdemaininta',
+    note: 'Havaittu sade kartalla viimeisen kahden tunnin ajalta (Suomessa 5 minuutin, muualla 10 minuutin välein) ja siitä laskettu tutkaennuste 2 tunniksi. Haetaan vain, kun avaat kartan.',
   },
   cloudmap: {
     name: 'Pilvi- ja sade-ennuste kartalla',
     provider: 'Open-Meteo',
     url: 'https://open-meteo.com',
     license: 'CC BY 4.0',
-    note: 'Säämallien pilvisyys ja sade noin 45 km:n ruudukossa seuraavalle vuorokaudelle. Haetaan vain, kun avaat kartan.',
+    note: 'Säämallien pilvisyys ja sade noin 25–45 km:n ruudukossa: Pilvet seuraavalle vuorokaudelle, Tutkan aikajanalla sade 48 tunniksi (lähitunnit 15 minuutin välein). Haetaan vain, kun avaat kartan.',
   },
   air: {
     name: 'Ilmanlaatu ja siitepöly',

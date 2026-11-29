@@ -56,10 +56,12 @@ export function syntheticMapWx(lon, lat, tMs, scenario = 'mixed', anchorMs = 0) 
   return { precip, cloud, snow: scenario === 'snow' ? 1 : 0 };
 }
 
-/** Monen pisteen ennuste (Open-Meteon muoto, timeformat=unixtime) esimerkkitilan karttaan. */
-export function syntheticGrid({ lats, lons, nowMs = Date.now(), hours = 25, scenario = 'mixed' }) {
+/** Monen pisteen ennuste (Open-Meteon muoto, timeformat=unixtime) esimerkkitilan karttaan; m15 > 0 lisää 15 minuutin sateen. */
+export function syntheticGrid({ lats, lons, nowMs = Date.now(), hours = 25, scenario = 'mixed', m15 = 0 }) {
   const t0 = Math.floor(nowMs / 3600000) * 3600000;
   const time = Array.from({ length: hours }, (_, i) => (t0 + i * 3600000) / 1000);
+  const q0 = Math.floor(nowMs / 900000) * 900000;
+  const qtime = Array.from({ length: m15 }, (_, i) => (q0 + i * 900000) / 1000);
   return lats.map((la, k) => {
     const lo = lons[k];
     const cloud_cover = [];
@@ -71,8 +73,143 @@ export function syntheticGrid({ lats, lons, nowMs = Date.now(), hours = 25, scen
       precipitation.push(Math.round(w.precip * 10) / 10);
       snowfall.push(w.snow ? Math.round(w.precip * 7) / 10 : 0);
     }
-    return { latitude: la, longitude: lo, hourly: { time, cloud_cover, precipitation, snowfall } };
+    const out = { latitude: la, longitude: lo, hourly: { time, cloud_cover, precipitation, snowfall } };
+    if (m15) {
+      const q = qtime.map((t) => syntheticMapWx(lo, la, t * 1000, scenario, nowMs));
+      out.minutely_15 = { time: qtime, precipitation: q.map((w) => Math.round(w.precip * 2.5) / 10), snowfall: q.map((w) => (w.snow ? Math.round(w.precip * 1.75) / 10 : 0)) };
+    }
+    return out;
   });
+}
+
+// ---------- Esimerkkitilan tutkakuvat (Ilmatieteen laitoksen WMS-muoto) ----------
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** zlib-muotoinen pakkaus: CompressionStream, jos se on (selain ja node), muuten pakkaamattomat lohkot. */
+async function zlib(raw) {
+  if (typeof CompressionStream === 'function') {
+    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const blocks = Math.max(1, Math.ceil(raw.length / 65535));
+  const out = new Uint8Array(2 + raw.length + blocks * 5 + 4);
+  out.set([0x78, 0x01]);
+  let o = 2;
+  for (let b = 0; b < blocks; b++) {
+    const part = raw.subarray(b * 65535, Math.min(raw.length, (b + 1) * 65535));
+    out.set([b === blocks - 1 ? 1 : 0, part.length & 0xff, part.length >> 8, ~part.length & 0xff, (~part.length >> 8) & 0xff], o);
+    out.set(part, o + 5);
+    o += 5 + part.length;
+  }
+  let a = 1;
+  let d = 0;
+  for (let i = 0; i < raw.length; i++) {
+    a = (a + raw[i]) % 65521;
+    d = (d + a) % 65521;
+  }
+  new DataView(out.buffer).setUint32(o, ((d << 16) | a) >>> 0);
+  return out;
+}
+
+/** Indeksoitu PNG (paletti ja läpinäkyvyys) ilman riippuvuuksia. idx: w×h paletin indeksejä, palette: [[r, g, b, a], ...]. */
+export async function encodePng(w, h, idx, palette) {
+  const raw = new Uint8Array((w + 1) * h);
+  for (let y = 0; y < h; y++) raw.set(idx.subarray(y * w, (y + 1) * w), y * (w + 1) + 1);
+  const chunk = (type, data) => {
+    const out = new Uint8Array(12 + data.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  const dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w);
+  dv.setUint32(4, h);
+  ihdr.set([8, 3, 0, 0, 0], 8);
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('PLTE', new Uint8Array(palette.flatMap((c) => c.slice(0, 3)))), chunk('tRNS', new Uint8Array(palette.map((c) => c[3]))), chunk('IDAT', await zlib(raw)), chunk('IEND', new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+// Tutkan väriasteikko esimerkkikuviin (dBZ 5–56, heikosta sinisestä keltaisen kautta punaiseen; sama kuin selitteen lg-rain).
+const DBZ0 = 5;
+const DBZ_STEP = 2;
+const RADAR_PALETTE = (() => {
+  const stops = [[5, [166, 220, 255, 190]], [20, [60, 141, 255, 215]], [32, [30, 63, 208, 230]], [40, [255, 230, 0, 235]], [47, [255, 138, 0, 240]], [54, [232, 0, 28, 245]]];
+  const out = [[0, 0, 0, 0]];
+  for (let z = DBZ0; z <= 56; z += DBZ_STEP) {
+    let c = stops[stops.length - 1][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (z <= stops[i][0]) {
+        const [z0, c0] = stops[i - 1];
+        const [z1, c1] = stops[i];
+        const k = (z - z0) / (z1 - z0);
+        c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+        break;
+      }
+    }
+    out.push(c);
+  }
+  return out;
+})();
+
+/**
+ * Esimerkkitilan tutkakuva WMS-pyynnön alueelle (EPSG:3857-metrit) ja ajalle: sama liikkuva sadekenttä kuin muualla
+ * esimerkkikartassa, väreinä tutkan dBZ-asteikko (Marshall–Palmer Z = 200 R^1.6). Kenttä lasketaan puolella tarkkuudella.
+ */
+export async function syntheticRadarPng({ bbox, w, h, tMs, scenario = 'mixed', anchorMs = 0 }) {
+  const M = 40075016.686;
+  const [minx, miny, maxx, maxy] = bbox;
+  const W = Math.max(1, Math.ceil(w / 2));
+  const H = Math.max(1, Math.ceil(h / 2));
+  const lons = Float64Array.from({ length: W }, (_, i) => ((minx + ((i * 2 + 1) / w) * (maxx - minx)) / M) * 360);
+  const lats = Float64Array.from({ length: H }, (_, j) => {
+    const my = maxy - ((j * 2 + 1) / h) * (maxy - miny);
+    return (Math.atan(Math.sinh((my / M) * 2 * Math.PI)) * 180) / Math.PI;
+  });
+  const small = new Float32Array(W * H);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) small[j * W + i] = syntheticMapWx(lons[i], lats[j], tMs, scenario, anchorMs).precip;
+  // Täysi tarkkuus bilineaarisesti (ei portaita), sitten dBZ-luokka paletista.
+  const idx = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(H - 1, Math.max(0, (y - 0.5) / 2));
+    const j0 = Math.min(H - 2, Math.floor(fy));
+    const ty = H > 1 ? fy - j0 : 0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(W - 1, Math.max(0, (x - 0.5) / 2));
+      const i0 = Math.min(W - 2, Math.floor(fx));
+      const tx = W > 1 ? fx - i0 : 0;
+      const at = (j, i) => small[Math.max(0, j) * W + Math.max(0, i)];
+      const r = (at(j0, i0) * (1 - tx) + at(j0, i0 + 1) * tx) * (1 - ty) + (at(j0 + 1, i0) * (1 - tx) + at(j0 + 1, i0 + 1) * tx) * ty;
+      if (!(r > 0)) continue;
+      const dbz = 10 * Math.log10(200 * r ** 1.6);
+      if (dbz >= DBZ0) idx[y * w + x] = Math.min(RADAR_PALETTE.length - 1, 1 + Math.floor((dbz - DBZ0) / DBZ_STEP));
+    }
+  }
+  return encodePng(w, h, idx, RADAR_PALETTE);
 }
 
 /** Suosikkien nykysää (Open-Meteon current-muoto, monta pistettä = taulukko) samasta esimerkkisäästä kuin ennuste. */
@@ -397,7 +534,20 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
     if (url.hostname === 'api.open-meteo.com' && (url.searchParams.get('latitude') || '').includes(',')) {
       const lats = url.searchParams.get('latitude').split(',').map(Number);
       const lons = url.searchParams.get('longitude').split(',').map(Number);
-      return json(syntheticGrid({ lats, lons, nowMs: nowMs ?? Date.now(), hours: +url.searchParams.get('forecast_hours') || 25, scenario }));
+      return json(syntheticGrid({ lats, lons, nowMs: nowMs ?? Date.now(), hours: +url.searchParams.get('forecast_hours') || 25, scenario, m15: url.searchParams.get('minutely_15') ? +url.searchParams.get('forecast_minutely_15') || 0 : 0 }));
+    }
+    if (url.hostname === 'openwms.fmi.fi') {
+      // WMS-parametrien nimet ovat kirjainkoosta riippumattomia.
+      const q = new Map([...url.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
+      const bbox = (q.get('bbox') || '').split(',').map(Number);
+      const w = Math.min(2048, +q.get('width') || 0);
+      const h = Math.min(2048, +q.get('height') || 0);
+      const t = Date.parse(q.get('time') || '');
+      const now = nowMs ?? Date.now();
+      if (q.get('request') !== 'GetMap' || bbox.length !== 4 || !bbox.every(Number.isFinite) || !(w > 0 && h > 0) || !Number.isFinite(t) || t > now) {
+        return new Response('<?xml version="1.0"?><ServiceExceptionReport><ServiceException code="InvalidDimensionValue">Esimerkkitila: ei kuvaa</ServiceException></ServiceExceptionReport>', { headers: { 'content-type': 'application/vnd.ogc.se_xml' } });
+      }
+      return new Response(await syntheticRadarPng({ bbox, w, h, tMs: t, scenario, anchorMs: now }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'api.rainviewer.com') return json(syntheticRadarMaps(nowMs ?? Date.now()));
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
