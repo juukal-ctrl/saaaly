@@ -39,12 +39,12 @@ export const STATIONS = [
   { fmisid: 100971, name: 'Helsinki Kaisaniemi', lat: 60.1752, lon: 24.9446 },
   { fmisid: 100949, name: 'Turku Artukainen', lat: 60.4544, lon: 22.1789 },
   { fmisid: 101124, name: 'Tampere Härmälä', lat: 61.4656, lon: 23.7457 },
-  { fmisid: 101339, name: 'Jyväskylä lentoasema', lat: 62.3976, lon: 25.6709 },
+  { fmisid: 137208, name: 'Jyväskylä lentoasema', lat: 62.3933, lon: 25.6886 }, // tunniste ja sijainti FMI:n vastauksesta 29.11.2026 (101339 ei palauta havaintoja)
   { fmisid: 101586, name: 'Kuopio Savilahti', lat: 62.8922, lon: 27.634 },
   { fmisid: 101462, name: 'Vaasa lentoasema', lat: 63.0444, lon: 21.7627 },
   { fmisid: 101608, name: 'Joensuu Linnunlahti', lat: 62.657, lon: 29.6361 }, // sijainti FMI:n vastauksesta 29.11.2026
   { fmisid: 101786, name: 'Oulu lentoasema', lat: 64.9302, lon: 25.3546 },
-  { fmisid: 101920, name: 'Rovaniemi lentoasema', lat: 66.5635, lon: 25.8365 },
+  { fmisid: 137190, name: 'Rovaniemi lentoasema', lat: 66.5728, lon: 25.8485 }, // tunniste ja sijainti FMI:n vastauksesta 29.11.2026 (101920 ei palauta havaintoja)
   { fmisid: 102035, name: 'Utsjoki Kevo', lat: 69.7568, lon: 27.0123 },
 ];
 

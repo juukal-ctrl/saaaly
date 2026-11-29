@@ -247,7 +247,7 @@ test('ohimenevä verkkovirhe: epäonnistuneet mallit haetaan uudelleen, eikä as
 
 test('asematunniste ei palauta havaintoja: lähin asema haetaan koordinaateista ja tunniste kerrotaan', async () => {
   const dir = tmp();
-  const bad = 101339;
+  const bad = STATIONS[3].fmisid;
   const st = STATIONS.find((s) => s.fmisid === bad);
   const fetchFn = net(NOW, (u) => {
     if (u.hostname !== 'opendata.fmi.fi') return null;
@@ -264,4 +264,24 @@ test('asematunniste ei palauta havaintoja: lähin asema haetaan koordinaateista 
   assert.equal(r.stats.obsStations, STATIONS.length);
   assert.ok(r.warnings.some((w) => w.includes(st.name) && w.includes('999001')), r.warnings.join('\n'));
   assert.ok(fetchFn.calls.some((c) => c.includes('latlon=')));
+});
+
+test('asema, jonka kaikki mallit kaatuvat verkkovirheeseen, haetaan vielä kerran ajon lopussa', async () => {
+  const dir = tmp();
+  const first = STATIONS[0];
+  let phase = 'alku';
+  const waits = [];
+  // Ensimmäisen aseman haut kaatuvat, kunnes muut asemat on käyty läpi (runnerin alun verkkovika)
+  const fetchFn = net(NOW, (u) => {
+    if (u.hostname !== 'api.open-meteo.com') return null;
+    const lat = Number(u.searchParams.get('latitude'));
+    if (Math.abs(lat - first.lat) > 0.01) {
+      phase = 'muut';
+      return null;
+    }
+    return phase === 'alku' ? new Error('fetch failed') : null;
+  });
+  const r = await collect({ dir, fetchFn, nowMs: NOW, retrySleep: async (ms) => waits.push(ms) });
+  assert.equal(r.stats.stations, STATIONS.length);
+  assert.ok(!r.warnings.some((w) => w.startsWith(first.name + ':')), r.warnings.join('\n'));
 });

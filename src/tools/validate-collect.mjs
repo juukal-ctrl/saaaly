@@ -204,7 +204,19 @@ const NEAREST_KM = 25; // korvaava havaintoasema enintään näin kaukana ennust
 const RETRY_PASSES = 2; // uusintakierrokset epäonnistuneille malleille
 const RETRY_WAIT_MS = 15000; // tauko ennen uusintaa (kasvaa kierroksittain)
 
-export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a), nowMs = Date.now(), stations = STATIONS, models = MODELS, fetchOpts = {}, retrySleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+/** fetch, joka kertoo verkkovirheen syyn ("fetch failed (ETIMEDOUT)"); peruutus (AbortError) välitetään sellaisenaan. */
+async function fetchWithCause(...a) {
+  try {
+    return await globalThis.fetch(...a);
+  } catch (e) {
+    if (e?.name === 'AbortError' || e?.name === 'TimeoutError') throw e;
+    const c = e?.cause;
+    const why = c ? c.code || c.message || String(c) : '';
+    throw new Error(why ? `${e?.message || 'fetch failed'} (${String(why).slice(0, 60)})` : e?.message || 'fetch failed');
+  }
+}
+
+export async function collect({ dir, fetchFn = fetchWithCause, nowMs = Date.now(), stations = STATIONS, models = MODELS, fetchOpts = {}, retrySleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const warnings = [];
   const warn = (m) => warnings.push(String(m).slice(0, 300));
   const issueHour = epochHour(nowMs);
@@ -226,15 +238,21 @@ export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a),
     }
     return results;
   };
-  for (const st of stations) {
+  // Asema, jonka kaikki mallit kaatuivat verkkovirheeseen (tyypillisesti runnerin ensimmäiset minuutit), haetaan vielä kerran lopuksi.
+  const deferred = [];
+  const handleStation = async (st, last) => {
     try {
       const results = await fetchStation(st);
+      if (!last && results.every((r) => r.ok === false && (r.coverage || r.skipped || retryable(r))) && results.some(retryable)) {
+        deferred.push(st);
+        return;
+      }
       const fail = {};
       for (const r of results) if (!r.ok && !r.coverage && !r.skipped) fail[r.model.key] = String(r.error || 'virhe').slice(0, 60);
       const nFail = Object.keys(fail).length;
       stats.modelsFailed += nFail;
       if (nFail) warn(`${st.name}: ${Object.entries(fail).map(([k, e]) => `${k} (${e})`).join(', ')}`);
-      if (!results.some((r) => r.ok)) continue;
+      if (!results.some((r) => r.ok)) return;
       let fc = null;
       try {
         fc = blendForecast(results, { nowMs });
@@ -242,13 +260,18 @@ export async function collect({ dir, fetchFn = (...a) => globalThis.fetch(...a),
         warn(`${st.name}: yhdistelmää ei voitu laskea (${e?.message || e})`);
       }
       const snap = snapshotStation(results, fc, issueHour);
-      if (!Object.keys(snap.s).length) continue;
+      if (!Object.keys(snap.s).length) return;
       runStations[st.fmisid] = { ...snap, ...(nFail ? { fail } : {}) };
       stats.stations++;
       stats.models += Object.keys(snap.ids).length;
     } catch (e) {
       warn(`${st.name}: ${e?.message || e}`);
     }
+  };
+  for (const st of stations) await handleStation(st, false);
+  if (deferred.length) {
+    await retrySleep(RETRY_WAIT_MS * 2);
+    for (const st of deferred) await handleStation(st, true);
   }
 
   // 2. Havainnot

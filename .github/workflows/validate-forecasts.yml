@@ -60,6 +60,9 @@ jobs:
 
       - name: Kerää ennusteet ja havainnot, laske osuvuus
         if: steps.prev.outputs.ok == 'true'
+        env:
+          # Runnerin ensimmäisten minuuttien yhteysvirheet ("fetch failed") ovat tyypillisesti IPv6-yhteyksiä: IPv4 ensin
+          NODE_OPTIONS: --dns-result-order=ipv4first
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/data"
