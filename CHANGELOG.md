@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.2.1 – Tihku ei ole "kuivaa"
+
+- Korjaus: etusivu saattoi sanoa "Kuivaa koko päivän", vaikka sääkuvake ja kuvaus näyttivät tihkua. Otsikko laski sateeksi vain tunnit, joilla useampi malli ennustaa vähintään 0,2 mm, kun kuvake näyttää sadetta jo 0,1 mm:stä. Nyt heikko sade kerrotaan samalla rajalla kuin kuvakkeessa: "Ajoittain tihkua klo 19 asti." tai "Kuivaa klo 17 asti, sitten tihkua." Sateenvarjoa tihkulle ei edelleenkään suositella.
+- Sama korjaus Tunnit-sivun ja huomisen otsikkoon sekä chatiin ("Tänään vain tihkua: klo 17–20, yhteensä noin 0,4 mm." eikä "Tänään ei sada: poutaa").
+- Kun tutka sanoo, ettei nyt sada, kuluvan tunnin tihku ei muuta otsikkoa (kuten sadejaksoissakin).
+
 ## 1.2.0 – Tutka 5 minuutin välein ja ennuste 48 tuntiin
 
 - **Tutka 5 minuutin välein.** Suomessa tutkakartta käyttää Ilmatieteen laitoksen tutkaa (5 minuutin välein, viimeiset 2 tuntia). Suomen ulkopuolella ja varalla RainViewer (10 minuutin välein).

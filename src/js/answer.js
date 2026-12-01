@@ -5,6 +5,7 @@
 
 import { parseQuestion } from './nlu.js';
 import { nowPosition, snapshot, SYMBOLS, wetSpans, rainSpansFrom, modelWindow, modelSeries, describeNow, describeDay } from './blend.js';
+import { lightPrecip } from './headline.js';
 import { sunEvents, dayLengthMs, moonInfo } from './sun.js';
 import { fmtTemp, fmtNum, fmtMm, windFrom, weekday, fmtDM, addDays, cap, localNow, zonedToUtcMs } from './util.js';
 import { placeKey, haversineKm } from './geo.js';
@@ -474,11 +475,19 @@ function composeRain(X, w, q, { snow = false } = {}) {
 
   if (!r.spans.length) {
     let line;
+    let lp = null;
     if (snow) {
       const anyWet = wetSpans(fc, w.from, w.to);
       line = `**${head} ei tule lunta.**`;
       if (anyWet.length) line += ` ${cap(KIND_WORD[anyWet[0].kind])} on kuitenkin tulossa ${spanText(X, anyWet[0].start, anyWet[0].end, ref)}.`;
       else if (f.tmin > 3) line += ` Lämpötila on ${trange(f.tmin, f.tmax)}, joten lumi ei ole tulossa.`;
+    } else if ((lp = lightPrecip(fc, Math.max(w.from, now ?? w.from), w.to))) {
+      // Heikkoa tihkua (sama raja kuin tuntikuvakkeella ja etusivun otsikolla): ei "ei sada", mutta ei sateenvarjoakaan
+      const noun = { rain: 'tihkua', sleet: 'heikkoa räntää', snow: 'heikkoa lumisadetta' }[lp.kind];
+      line = `**${head} vain ${noun}:** ${spanText(X, lp.start, lp.end, ref)}, yhteensä noin ${fmtMm(f.precip)}. ${trange(f.tmin, f.tmax)}.`;
+      if (q.flags.umbrella) line = `Ei välttämättä: kevyt huppu tai sadetakki riittää. ${line}`;
+      out.push(line);
+      return out;
     } else {
       // Kuiva vastaus kertoo myös lämpötilan, jotta lyhyt vastaus on silti hyödyllinen
       line = `**${head} ei sada:** poutaa, ${trange(f.tmin, f.tmax)}.`;

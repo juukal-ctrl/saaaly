@@ -472,3 +472,30 @@ test('lähteä-verbi ei ole paikka (Lahti), oikeat Lahden muodot ovat', () => {
     assert.equal(parseQuestion(q).places[0]?.offline?.name, 'Lahti', q);
   }
 });
+
+test('chat: heikko tihku ei ole "ei sada: poutaa", eikä sateenvarjoa vaadita', async () => {
+  const { MODELS: MS } = await import('../js/models.js');
+  const { syntheticResponse: synth } = await import('../js/demo.js');
+  const { parseModelResponse: parse } = await import('../js/weather.js');
+  const { blendForecast: blend } = await import('../js/blend.js');
+  const now = Date.parse('2026-12-01T15:40:00Z'); // klo 17.40 Suomen aikaa
+  const results = MS.map((m) => {
+    const id = m.ids[0];
+    const j = synth({ lat: 60.45, lon: 22.27, modelId: id, nowMs: now, scenario: 'clear' });
+    j.hourly.time.forEach((t, i) => {
+      const h = +t.slice(11, 13);
+      if (t.startsWith('2026-12-01') && h >= 17 && h <= 19) {
+        j.hourly.precipitation[i + 1] = 0.12 + (id.length % 4) * 0.02; // jokainen malli alle 0,2 mm/h
+        j.hourly.weather_code[i + 1] = 51;
+      }
+    });
+    return { model: m, ok: true, id, data: parse(j, id), ms: 1 };
+  });
+  const fc = blend(results, { nowMs: now });
+  const ctx = { place: { name: 'Turku', lat: 60.45, lon: 22.27 }, fc, results, nowMs: now, geocode: async () => [], forecastFor: async () => null };
+  const a = await answerQuestion('Sataako tänään?', ctx);
+  assert.match(a.text, /vain tihkua/);
+  assert.doesNotMatch(a.text, /ei sada|poutaa/);
+  const u = await answerQuestion('Tarvitsenko sateenvarjoa?', ctx);
+  assert.match(u.text, /^Ei välttämättä/);
+});

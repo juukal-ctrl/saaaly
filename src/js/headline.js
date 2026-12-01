@@ -41,6 +41,43 @@ const KIND = {
   sleet: { word: 'Räntäsade', now: 'Sataa räntää.', noun: 'räntää' },
 };
 
+// Heikko sade (tihku): yhdistelmän sade vähintään 0,1 mm/h, eli sama raja, jolla tuntikuvake näyttää sadetta (blend.js pickSymbol).
+// Sadejaksot (wetSpans) vaativat mallien yhteistä sadetta ≥ 0,2 mm, joten heikko tihku jäisi niistä pois, ja otsikko sanoisi
+// "Kuivaa", vaikka kuvake näyttää tihkua. Tihku ei vaadi sateenvarjoa, mutta kuivaksi sitä ei kutsuta.
+export const LIGHT_MM = 0.1;
+const LIGHT = { rain: 'tihkua', sleet: 'heikkoa räntää', snow: 'heikkoa lumisadetta' };
+
+/** Heikon sateen tunnit väliltä from..to: { start, end, kind, hours } tai null. */
+export function lightPrecip(fc, from, to) {
+  let start = -1;
+  let end = -1;
+  let n = 0;
+  let snow = 0;
+  let total = 0;
+  for (let i = Math.max(0, from); i <= Math.min(to, fc.hours.length - 1); i++) {
+    const h = fc.hours[i];
+    if (!(h.precip >= LIGHT_MM)) continue;
+    if (start < 0) start = i;
+    end = i;
+    n++;
+    total += h.precip;
+    snow += h.precip * (h.snowShare || 0);
+  }
+  if (start < 0) return null;
+  const sh = total ? snow / total : 0;
+  return { start, end, hours: n, kind: sh >= 0.6 ? 'snow' : sh >= 0.25 ? 'sleet' : 'rain' };
+}
+
+/** Lause heikosta sateesta: "Ajoittain tihkua klo 22 asti." / "Tihkua mahdollista klo 18 alkaen." */
+function lightLine(fc, lp, idx, to, today, hour) {
+  const noun = LIGHT[lp.kind];
+  if (lp.start <= idx + 1) {
+    if (lp.end >= to) return `${cap(noun)} ajoittain koko ${hour >= 18 || hour < 5 ? 'yön' : 'päivän'}.`;
+    return `${lp.hours > 1 ? 'Ajoittain ' + noun : cap(noun)} ${kloAsti(after(fc.hours[lp.end].t))} asti.`;
+  }
+  return `Kuivaa ${untilWhen(fc.hours[lp.start].t, today, hour)} asti, sitten ${noun}.`;
+}
+
 /** Tuulee sateen aikana niin kovaa, että sateenvarjo kääntyy. */
 function windyDuring(fc, s) {
   let w = 0;
@@ -186,6 +223,13 @@ export function homeHeadline(fc, nowMs, { day = 'today', sensitivity = 0, nowcas
     return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker: '', outfit: o };
   }
 
+  // Ei sadejaksoa, mutta heikkoa sadetta (tihkua), jonka tuntikuvake näyttää: ei "kuivaa"
+  const lp = lightPrecip(fc, nc && nc.state !== 'wet' ? idx + 1 : idx, to); // tutka ratkaisee kuluvan tunnin kuten sadejaksoissa
+  if (lp) {
+    const small = sl || gustLine(fc, from, to) || nextRainLine(fc, to + 1, today, hour);
+    return { l1: coatLine(o), l2: lightLine(fc, lp, idx, to, today, hour), small, wet: false, kicker: '', outfit: o };
+  }
+
   // Kuivaa koko tarkasteluvälin
   const next = spans.find((s) => s.start > to) || nextRain(fc, to + 1);
   const near = next && next.start - idx < 12;
@@ -220,6 +264,12 @@ function tomorrowHeadline(fc, w, sensitivity) {
     return { l1: actionLine(fc, s, false), l2, small: [coatLine(o), sl].filter(Boolean).join(' '), wet: true, kicker, outfit: o };
   }
   const small = slipperyLine(fc, from, to, date, 12) || gustLine(fc, from, to) || nextRainLine(fc, to + 1, today, 12);
+  const lp = lightPrecip(fc, from, to);
+  if (lp) {
+    const noun = LIGHT[lp.kind];
+    const l2 = lp.end - lp.start >= 8 ? `${cap(noun)} ajoittain koko päivän.` : lp.start === lp.end ? `${cap(noun)} klo ${H(fc.hours[lp.start].t)}.` : `${cap(noun)} ajoittain klo ${H(fc.hours[lp.start].t)}–${after(fc.hours[lp.end].t)}.`;
+    return { l1: coatLine(o), l2, small, wet: false, kicker, outfit: o };
+  }
   return { l1: coatLine(o), l2: 'Kuivaa koko päivän.', small, wet: false, kicker, outfit: o };
 }
 
@@ -270,8 +320,12 @@ export function hoursHeadline(fc, nowMs, nowcast = null) {
   if (s) {
     const noun = KIND[s.kind]?.noun || 'sadetta';
     const l2 = s.end - s.start + 1 >= 12 ? `Sitten ${noun} pitkään.` : `Sitten ${noun} ${untilWhen(endIso(s), today, hour)} asti.`;
+    const lp = lightPrecip(fc, nc && nc.state !== 'wet' ? idx + 1 : idx, s.start - 1);
+    if (lp && lp.start <= idx + 1) return [`${cap(LIGHT[lp.kind])} ajoittain, ${(KIND[s.kind]?.word || 'Sade').toLowerCase()} alkaa ${whenText(fc.hours[s.start].t, today, hour)}.`, l2];
     return [`Kuivaa ${untilWhen(fc.hours[s.start].t, today, hour)} asti.`, l2];
   }
+  const lp = lightPrecip(fc, nc && nc.state !== 'wet' ? idx + 1 : idx, idx + 23);
+  if (lp) return [lightLine(fc, lp, idx, idx + 23, today, hour), nextRainLine(fc, idx + 24, today, hour)];
   return ['Kuivaa koko vuorokauden.', nextRainLine(fc, idx + 24, today, hour)];
 }
 

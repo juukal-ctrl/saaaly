@@ -170,3 +170,23 @@ test('paikannimi: "lapsen" ei ole Lapua, taivutetut paikat löytyvät yhä', () 
   const must = { lapuassa: 'Lapua', Rovanimellä: 'Rovaniemi', oulussa: 'Oulu', ouluun: 'Oulu', lahdessa: 'Lahti', turussa: 'Turku', Kotkassa: 'Kotka' };
   for (const [w, n] of Object.entries(must)) assert.equal(findOffline(w)?.name, n, w);
 });
+
+test('heikko tihku (kuvake näyttää sadetta) ei ole "Kuivaa koko päivän" (kuvakaappaus 1.12.2026)', () => {
+  // Yhdistelmän sade 0,15 mm/h klo 17–18: kuvake on tihku, mutta yksikään malli ei ennusta 0,2 mm, joten sadejaksoa ei synny
+  const drizzle = (i) => i >= 17 && i <= 18;
+  const fc = mkWet(72);
+  fc.hours.forEach((h, i) => drizzle(i) && Object.assign(h, { precip: 0.15, pop: 0.4, popAgree: 0.3 }));
+  fc.pm = Array.from({ length: 7 }, () => ({ model: { weight: 1 }, p: fc.hours.map((h) => h.precip) }));
+  const h = homeHeadline(fc, at(17, 40), {});
+  assert.equal(h.l1, 'Ohut takki tai huppari.', 'tihku ei vaadi sateenvarjoa');
+  assert.equal(h.l2, 'Ajoittain tihkua klo 19 asti.');
+  assert.doesNotMatch(`${h.l2} ${h.small}`, /Kuivaa koko/);
+  // Tihku tulossa myöhemmin
+  assert.equal(homeHeadline(fc, at(13, 0), {}).l2, 'Kuivaa klo 17 asti, sitten tihkua.');
+  // Tunnit-sivu ja huominen samalla rajalla
+  assert.equal(hoursHeadline(fc, at(17, 40))[0], 'Ajoittain tihkua klo 19 asti.');
+  assert.equal(homeHeadline(fc, at(8, 0, 13), { day: 'tomorrow' }).l2, 'Tihkua ajoittain klo 17–19.');
+  // Tutka sanoo kuivaa nyt: kuluvan tunnin tihku ei ratkaise, seuraava tunti ratkaisee
+  const dryNow = { ok: true, state: 'dry', startMin: null, endMin: null, word: '' };
+  assert.equal(homeHeadline(fc, at(18, 10), { nowcast: dryNow }).l2, 'Kuivaa koko yön.');
+});
