@@ -129,6 +129,16 @@ Ilmatieteen laitoksen varoitussyöte (`alerts.fmi.fi`) ei salli selaimen suoraa 
 
 Tunnus antaa oikeuden vain tämän repon ajoihin. Älä laita sitä repoon tai sovellukseen.
 
+### Ennusteiden keruu samalla ajastimella
+
+Myös osuvuuden mittaus (`validate-forecasts.yml`) kärsii GitHubin epäluotettavasta ajastimesta: ensimmäisinä päivinä kuudesta tunnista tuli ajo vain noin joka toinen päivä. Käytä samaa tunnusta ja luo cron-job.org:ssa **toinen** ajo:
+
+- URL: `https://api.github.com/repos/juukal-ctrl/saaaly/actions/workflows/validate-forecasts.yml/dispatches`
+- Aikataulu: kuuden tunnin välein, minuutilla 23, tunneilla 1, 7, 13 ja 19 UTC (Suomen aikaa talvella 3.23, 9.23, 15.23 ja 21.23; kesällä tuntia myöhemmin). Mallit päivittyvät noin tunnin kuluttua 00/06/12/18 UTC:n ajoista, joten ajankohta on valittu niiden mukaan.
+- Metodi, otsakkeet ja runko kuten yllä.
+
+GitHubin oma ajastus jää varalle. Jos molemmat käynnistävät ajon samaan aikaan, jälkimmäinen odottaa jonossa ja tallentaa saman julkaisutunnin uudelleen, joten dataa ei tule kahdesti.
+
 ## Kehittäjälle
 
 Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekoodi, testit ja työkalut ovat kansiossa `src/`. Juuren tiedostot ovat generoituja: muuta `src/`-kansiota ja julkaise näin:

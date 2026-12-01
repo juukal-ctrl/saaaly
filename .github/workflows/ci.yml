@@ -1,14 +1,13 @@
 # Testit jokaiselle muutokselle: yksikkötestit kolmessa aikavyöhykkeessä, build, julkaistujen tiedostojen vastaavuus lähdekoodiin
 # ja selaintestit. GitHub Pages julkaisee main-haaran juuren, joten tämä ajo kertoo, onko julkaistava versio kunnossa.
+# Ajetaan myös pelkille dokumenttimuutoksille: haarasuojaus vaatii Testit-tarkistuksen jokaiselle main-commitille.
 # Jotta rikkinäinen muutos ei pääse mainiin, ota käyttöön haarasuojaus: Settings → Branches → main → Require status checks → "Testit".
 name: Testit
 
 on:
   push:
     branches: [main, 'ccr-**']
-    paths-ignore: ['**.md']
   pull_request:
-    paths-ignore: ['**.md']
   workflow_dispatch:
 
 permissions:
