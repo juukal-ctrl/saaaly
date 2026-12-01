@@ -277,3 +277,18 @@ test('aikajana: tekstit havainnolle, tutkaennusteelle ja malliennusteelle', () =
   assert.equal(L('2026-10-16T17:00:00Z', 'model', { res: 60 }), 'pe klo 20 · malliennuste');
   assert.equal(stepLabel(null, now, TZ), '');
 });
+
+test('nodata-peite (#CCCCCC, peittävyys 0,2) poistetaan ennen ennustelaskentaa, sateen värit säilyvät', async () => {
+  const { stripNoData, rainField } = await import('../js/radar.js');
+  // Oikean FMI-kuvan värejä 1.12.2026: harmaa peite ja kolme sadeväriä
+  const px = [[204, 204, 204, 51], [108, 235, 243, 255], [70, 164, 103, 255], [142, 224, 229, 166], [0, 0, 0, 0], [206, 202, 205, 51]];
+  const rgba = new Uint8ClampedArray(px.flat());
+  assert.equal(stripNoData(rgba), 2);
+  assert.deepEqual([...rgba.slice(0, 4)], [0, 0, 0, 0]);
+  assert.deepEqual([...rgba.slice(4, 8)], [108, 235, 243, 255]);
+  assert.deepEqual([...rgba.slice(12, 16)], [142, 224, 229, 166]);
+  // Pelkkä peite ei tuota sadekenttää
+  const grey = new Uint8ClampedArray(Array.from({ length: 16 }, () => [204, 204, 204, 51]).flat());
+  stripNoData(grey);
+  assert.ok(rainField(grey, 4, 4, 2).f.every((v) => v === 0));
+});

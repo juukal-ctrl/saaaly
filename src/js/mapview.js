@@ -6,7 +6,7 @@
 // Kartta liikkuu sormella, zoomautuu nipistämällä, kaksoisnapautuksella ja painikkeilla. Esimerkkitilassa sää on keksittyä.
 
 import { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } from './geomap.js';
-import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, rainField, premultiply, unpremultiply, motionVectors, motionField, nextDisplacement, advect, boxBlur, ncDecay, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
+import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, stripNoData, rainField, premultiply, unpremultiply, motionVectors, motionField, nextDisplacement, advect, boxBlur, ncDecay, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
 import { partsIn, localNow, escapeHtml as esc } from './util.js';
 
 export const RV_JSON = 'https://api.rainviewer.com/public/weather-maps.json';
@@ -407,6 +407,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     }
     onSource('radarmap', true, `Ilmatieteen laitos, ${probe.times.length} kuvaa`);
     S.src = 'fmi';
+    S.kind = null; // selite vaihtuu lähteen mukaan
     S.box = box;
     S.obsAt = now;
     S.obs = probe.times.map((t) => ({ t, url: fmiUrl(box, t), box, prev: prev.find((p) => p.t === t && p.url !== fmiUrl(box, t)) || null }));
@@ -511,6 +512,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
         onSource('radarmap', false, err);
         if (seq === S.rseq) {
           S.src = 'rv';
+          S.kind = null;
           S.obs = [];
           resetNowcast('off');
           rebuild();
@@ -635,6 +637,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
         cx.clearRect(0, 0, nw, nh);
         inp.draw(cx, nw, nh);
         const d = cx.getImageData(0, 0, nw, nh).data; // heittää SecurityErrorin, jos kuva ei ole luettava
+        stripNoData(d); // tutkan ulkopuolinen harmaa peite ei ole sadetta
         fields.push({ t: inp.t, ...rainField(d, nw, nh, NC_CELL) });
         if (i === list.length - 1) base = premultiply(d);
       }),
@@ -854,7 +857,9 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
         ? '<span class="lg-bar lg-cloud"></span><span class="lg-l">selkeä</span><span class="lg-r">pilvinen</span><span class="lg-snow"><i class="rain"></i>sade</span><span class="lg-snow"><i></i>lumi</span>'
         : kind === 'model'
           ? '<span class="lg-bar lg-model"></span><span class="lg-l">heikko</span><span class="lg-r">rankka</span><span class="lg-snow"><i class="rain"></i>sade</span><span class="lg-snow"><i></i>lumi</span>'
-          : '<span class="lg-bar lg-rain"></span><span class="lg-l">heikko</span><span class="lg-r">rankka sade tai lumi</span>';
+          : S.src === 'fmi'
+            ? '<span class="lg-bar lg-fmi"></span><span class="lg-l">heikko</span><span class="lg-r">rankka sade tai lumi</span><span class="lg-snow"><i class="nodata"></i>ei tutkaa</span>'
+            : '<span class="lg-bar lg-rain"></span><span class="lg-l">heikko</span><span class="lg-r">rankka sade tai lumi</span>';
     updateAttr();
   }
 

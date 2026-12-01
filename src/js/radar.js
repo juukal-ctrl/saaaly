@@ -140,6 +140,23 @@ export function unpremultiply(buf, out = new Uint8ClampedArray(buf.length)) {
   return { data: out, cover: wet / Math.max(1, buf.length / 4) };
 }
 
+/**
+ * Poistaa Ilmatieteen laitoksen tutkakuvan "nodata"-peitteen (#CCCCCC, peittävyys 0,2: tutkan ulkopuolinen alue) paikallaan.
+ * Muuten ennustelaskenta pitäisi sitä heikkona sateena: liike vääristyisi kohti nollaa ja peite liikkuisi ennustekuvissa.
+ * Sateen värit (selite: #6CEBF3 … #FA51A5) eivät ole harmaita, joten ne säilyvät.
+ */
+export function stripNoData(rgba) {
+  let n = 0;
+  for (let i = 0; i < rgba.length; i += 4) {
+    const r = rgba[i];
+    if (rgba[i + 3] && Math.abs(r - 204) <= 8 && Math.abs(rgba[i + 1] - r) <= 4 && Math.abs(rgba[i + 2] - r) <= 4) {
+      rgba[i] = rgba[i + 1] = rgba[i + 2] = rgba[i + 3] = 0;
+      n++;
+    }
+  }
+  return n;
+}
+
 /** Karkea sadekenttä (0..1) RGBA-kuvasta: jokainen solu (cell × cell kuvapistettä) on peittävyyden keskiarvo. */
 export function rainField(rgba, w, h, cell) {
   const gw = Math.ceil(w / cell);

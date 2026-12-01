@@ -1,5 +1,13 @@
 # Muutosloki
 
+## 1.2.0 – Tutka 5 minuutin välein ja ennuste 48 tuntiin
+
+- **Tutka 5 minuutin välein.** Suomessa tutkakartta käyttää Ilmatieteen laitoksen tutkaa (5 minuutin välein, viimeiset 2 tuntia). Suomen ulkopuolella ja varalla RainViewer (10 minuutin välein).
+- **Tutkaennuste 2 tuntia eteenpäin.** Sovellus laskee sadealueiden liikkeen viimeisistä tutkakuvista ja siirtää sadetta eteenpäin 5 minuutin välein. Ennuste haalenee ajan myötä, koska se ei näe uusien kuurojen syntymistä.
+- **Säämallien sade-ennuste 48 tuntiin.** Tutkaennusteen jälkeen aikajana jatkuu Open-Meteon sade-ennusteella: 15 minuutin välein noin 6 tuntia eteenpäin ja sen jälkeen tunneittain kahteen vuorokauteen (tunnit 25–48 haetaan vasta, kun aikajanaa vedetään sinne).
+- Yksi aikajana kertoo, mitä katsot: "klo 14.35 · havainto", "klo 15.20 · tutkaennuste +45 min", "ti klo 09 · malliennuste". Selite ja lähdemaininta vaihtuvat sen mukaan, ja Ilmatieteen laitoksen tutkalla selite käyttää sen omaa väriasteikkoa.
+- Pilvet-välilehti näyttää edelleen pilvisyyden vuorokauden ajalta.
+
 ## 1.1.0 – Parhaat ajat ja ennusteiden osuvuuden mittaus
 
 - **Parhaat ajat.** Tunnit-sivulla kerrotaan paras aika kävelylle, lenkille ja pyöräilylle tänään tai huomenna ("klo 15–17 · hyvä"). Napautus kertoo perustelut (kuivaa, tuuli heikkenee, pakkasta −8°, tuntuu −14°, pimeää) ja varaukset ("sade voi alkaa jo klo 16 mallista riippuen"). Laskenta on sääntöpohjainen: sade, tuuli ja puuskat, tuntuva lämpötila, liukkaus, pimeys, ukkonen, ilmanlaatu ja siitepöly; pyöräily on tuulelle herkin, lenkki kestää kylmää paremmin. Jos hyvää aikaa ei ole, sovellus sanoo sen ja kertoo vähiten huonon hetken. Ilmatieteen laitoksen varoitus näytetään aina ensin.

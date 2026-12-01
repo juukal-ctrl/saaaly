@@ -5203,6 +5203,15 @@ body.light .mv-segl .sl.on {
   background: linear-gradient(90deg, #a6dcff, #3c8dff, #1e3fd0, #ffe600, #ff8a00, #e8001c);
 }
 
+/* Ilmatieteen laitoksen tutkan väriasteikko (WMS-selite Radar:suomi_dbz_eureffin) */
+.lg-fmi {
+  background: linear-gradient(90deg, #6cebf3, #58c797, #409857, #f1f35a, #dfc40a, #eb951a, #e85616, #ce0202, #830a46);
+}
+
+.mv-legend .lg-snow i.nodata {
+  background: rgba(204, 204, 204, 0.5);
+}
+
 .lg-model {
   background: linear-gradient(90deg, rgba(128, 182, 255, 0.7), #487af6, #423ed6, #9834ce);
 }

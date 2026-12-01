@@ -2,7 +2,7 @@
 <html lang="fi">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tilecache.rainviewer.com; font-src 'self'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://nominatim.openstreetmap.org https://generativelanguage.googleapis.com https://api.met.no https://raw.githubusercontent.com https://opendata.fmi.fi https://api.rainviewer.com https://air-quality-api.open-meteo.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tilecache.rainviewer.com; font-src 'self'; connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://nominatim.openstreetmap.org https://generativelanguage.googleapis.com https://api.met.no https://raw.githubusercontent.com https://opendata.fmi.fi https://api.rainviewer.com https://openwms.fmi.fi https://air-quality-api.open-meteo.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>SääÄly</title>
 <meta name="description" content="SääÄly kertoo yhdellä silmäyksellä, tarvitsetko takin tai sateenvarjon. Se yhdistää usean säämallin ennusteen ja selittää sään suomeksi.">
@@ -92,11 +92,15 @@
   </div>
   <div class="mv-panel">
     <p class="mv-status" role="status" aria-live="polite" hidden></p>
+    <p class="mv-time" aria-hidden="true"></p>
     <div class="mv-timeline">
       <button class="mv-play" type="button" data-mv="play" aria-label="Toista" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pl" d="M8 5.5v13l10.5-6.5z"/><path class="pa" d="M8 5.5h3v13H8zM13.5 5.5h3v13h-3z"/></svg></button>
-      <input class="mv-range" type="range" min="0" max="0" step="1" value="0" aria-label="Ajankohta">
-      <span class="mv-time" aria-hidden="true"></span>
+      <div class="mv-track">
+        <input class="mv-range" type="range" min="0" max="0" step="1" value="0" aria-label="Ajankohta">
+        <div class="mv-segs" aria-hidden="true" hidden></div>
+      </div>
     </div>
+    <div class="mv-segl" aria-hidden="true" hidden></div>
     <div class="mv-legend" aria-hidden="true"></div>
     <p class="mv-attr"></p>
   </div>
