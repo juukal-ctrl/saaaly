@@ -83,6 +83,11 @@ const CSP_CONNECT = [
   'https://api.rainviewer.com', // tutkakartan kehysluettelo, ks. js/mapview.js
   'https://openwms.fmi.fi', // Ilmatieteen laitoksen tutkakuvat (WMS, luetaan fetchillä tutkaennustetta varten), ks. js/radar.js
   'https://air-quality-api.open-meteo.com', // ilmanlaatu, siitepöly ja UV:n varalähde, ks. js/airquality.js
+  // Kartan pohja- ja nimitiilet (CARTO, OpenStreetMap-aineisto; haetaan fetchillä, jotta vanhat haut voi perua), ks. js/geomap.js
+  'https://a.basemaps.cartocdn.com',
+  'https://b.basemaps.cartocdn.com',
+  'https://c.basemaps.cartocdn.com',
+  'https://d.basemaps.cartocdn.com',
 ];
 const CSP_IMG = ['https://tilecache.rainviewer.com']; // tutkakartan tiilet Suomen ulkopuolella (kuvina; luettavissa vain, jos palvelu sallii CORSin)
 const CSP = [

@@ -1,13 +1,17 @@
-// mapview.js: koko näytön kartta, välilehdet Tutka ja Pilvet. Pohjakartta on sovelluksen oma (Natural Earth),
-// joten karttapohjaa ei haeta muualta eikä sijainti lähde karttapalveluille.
+// mapview.js: koko näytön kartta, välilehdet Tutka ja Pilvet. Pohjakartta on CARTOn karttatiilet (OpenStreetMap-aineisto,
+// katutasolle asti): pohja sään alla ja paikannimet sään päällä. Sovelluksen oma pohjakartta (Natural Earth) piirtyy heti
+// ja jää käyttöön, jos tiilet eivät tule. Tiilistä palvelu näkee katsotun alueen (kuten tutkapalvelu), ei sijaintia.
+// Oma GPS-sijainti näkyy sinisenä pisteenä tarkkuusympyröineen vain, kun lupa on jo annettu (tai paikka on GPS-paikka)
+// tai käyttäjä painaa "Näytä sijaintini". Sijaintia ei lähetetä minnekään, se vain piirretään.
 // Tutka on yksi aikajana: havainnot 2 h (Ilmatieteen laitos 5 min välein, muualla RainViewer 10 min välein), oma
 // tutkaennuste 2 h eteenpäin (laskettu tutkan liikkeestä, js/radar.js) ja sen jälkeen säämallien sade-ennuste 48 h
 // (Open-Meteo: 15 min välein lähitunneille, sitten tunneittain). Pilvet näyttää pilvisyyden ja sateen seuraavan vuorokauden.
 // Kartta liikkuu sormella, zoomautuu nipistämällä, kaksoisnapautuksella ja painikkeilla. Esimerkkitilassa sää on keksittyä.
 
-import { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } from './geomap.js';
-import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, stripNoData, rainField, premultiply, unpremultiply, motionVectors, motionField, nextDisplacement, advect, boxBlur, ncDecay, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
+import { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, baseZoom, baseTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } from './geomap.js';
+import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, stripNoData, rainField, premultiply, crispen, motionVectors, motionField, nextDisplacement, advect, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
 import { partsIn, localNow, escapeHtml as esc } from './util.js';
+import { createTileStore } from './basetiles.js';
 
 export const RV_JSON = 'https://api.rainviewer.com/public/weather-maps.json';
 const MAP_DIR = 'maps/'; // julkaisussa sama kansio kuin sivu (tools/build.mjs korvaa)
@@ -26,6 +30,9 @@ const CLOUD_HOURS = 25;
 const M15_STEPS = (M15_HOURS + 2) * 4; // 15 minuutin askeleet haussa (8 h)
 const NC_CELL = 4; // liikekentän solu kuvapisteinä
 const NC_AGES = [0, 10, 20, 30]; // tutkaennusteen lähtökuvat: uusin ja 10, 20 ja 30 min vanhemmat
+const TILE_FADE = 180; // ms: karttatiili häivytetään oman pohjakartan päälle
+const GPS_KM = 2; // "Näytä sijaintini" lähentää näin leveään näkymään (kadut näkyvät)
+const EARTH_M = 40075017;
 
 const PALETTE = {
   light: { water: '#cfdff2', land: '#f6f1fa', coast: 'rgba(110, 128, 182, 0.42)', border: 'rgba(124, 98, 176, 0.5)' },
@@ -68,6 +75,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   const stage = $('.mv-stage');
   const baseCv = $('.mv-base');
   const wxCv = $('.mv-wx');
+  const lblCv = $('.mv-lbl');
   const marks = $('.mv-marks');
   const statusEl = $('.mv-status');
   const timeEl = $('.mv-time');
@@ -112,6 +120,16 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     lastFocus: null,
     fmiReq: 0,
     statusErr: false,
+    // Karttatiilet
+    tilesOn: false, // haetaanko tiiliä (false: palvelu poissa, käytössä oma pohjakartta)
+    lblShown: false, // näkyvätkö tiilien paikannimet (silloin omia kaupunkinimiä ei piirretä)
+    // GPS
+    gps: null, // { lat, lon, acc (m) }
+    gpsWatch: null,
+    gpsCenter: false, // seuraava sijainti keskitetään ("Näytä sijaintini")
+    gpsResume: false,
+    gpsCalls: 0,
+    gpsMsg: '', // sijaintiviesti tilarivillä
   };
   const tiles = new Map(); // RainViewerin tiilet: url -> { img, ok, cors }
   const queue = [];
@@ -121,10 +139,13 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   let fLoading = 0;
   let wxRaf = 0;
   const off = typeof document !== 'undefined' ? document.createElement('canvas') : null; // pienoiskangas kentille
+  let tileRaf = 0;
+  const pnow = () => (globalThis.performance ? performance.now() : Date.now()); // ei Date.now: testien kiinteä kello ei pysäytä häivytystä
 
   const dark = () => !document.body.classList.contains('light');
   const place = () => getPlace() || { lat: 60.17, lon: 24.94 };
   const lite = () => (globalThis.navigator?.hardwareConcurrency || 8) <= 4 || (globalThis.navigator?.deviceMemory || 8) <= 2;
+  const store = createTileStore({ fetchFn: (url, opts) => fetchFn(url, opts), onLoad: () => queueTiles(), onFail: () => queueTiles(), keep: lite() ? 56 : 88, now: pnow });
 
   // ---------- Piirto ----------
 
@@ -132,17 +153,120 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     const w = Math.max(1, stage.clientWidth);
     const h = Math.max(1, stage.clientHeight);
     S.dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-    for (const cv of [baseCv, wxCv]) {
+    for (const cv of [baseCv, wxCv, lblCv]) {
       cv.width = Math.round(w * S.dpr);
       cv.height = Math.round(h * S.dpr);
     }
     return [w, h];
   }
 
+  // ---------- Karttatiilet ----------
+
+  const retina = () => S.dpr >= 1.5;
+  const tileUrl = (t, labels) => baseTileUrl(t, { dark: dark(), labels, retina: retina() });
+
+  /** Näkyvät tiilet keskeltä ulospäin (keskikohta valmistuu ensin). */
+  function visibleTiles() {
+    const v = S.view;
+    const seen = new Set();
+    return tilesFor(v, baseZoom(v))
+      .filter((t) => {
+        const k = `${t.x},${t.y}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .map((t) => ({ ...t, d: Math.hypot(t.px + t.size / 2 - v.w / 2, t.py + t.size / 2 - v.h / 2) }))
+      .sort((a, b) => a.d - b.d);
+  }
+
+  /** Haetaan vain näkymän tiilet: ensin pohja, sitten nimet. Vanhan näkymän haut perutaan (basetiles.js). */
+  function wantTilesBase() {
+    if (!S.open || !S.view) return;
+    const ts = visibleTiles();
+    const was = S.tilesOn;
+    S.tilesOn = store.want([...ts.map((t) => tileUrl(t, false)), ...ts.map((t) => tileUrl(t, true))]);
+    if (was !== S.tilesOn) updateAttr();
+  }
+
+  /** Valmis tiili (exact) tai sen lähin karkeampi taso: lähennettäessä venytetty vanha tiili, kunnes tarkka tulee. */
+  function tileImage(t, labels, exact) {
+    const e = exact ? store.get(tileUrl(t, labels)) : null;
+    if (e) return { e, sx: 0, sy: 0, sw: e.img.width, sh: e.img.height };
+    if (exact) return null;
+    for (let k = 1; k <= 4 && t.z - k >= 1; k++) {
+      const p = store.peek(tileUrl({ z: t.z - k, x: t.x >> k, y: t.y >> k }, labels));
+      if (!p) continue;
+      const f = 2 ** k;
+      const sw = p.img.width / f;
+      const sh = p.img.height / f;
+      return { e: p, sx: (t.x - ((t.x >> k) << k)) * sw, sy: (t.y - ((t.y >> k) << k)) * sh, sw, sh };
+    }
+    return null;
+  }
+
+  /** Piirtää tiilet; palauttaa { any, fading }: jokin tiili näkyi, häivytys on kesken. */
+  function drawTiles(ctx, labels) {
+    const out = { any: false, fading: false };
+    if (!S.tilesOn) return out;
+    const t1 = pnow();
+    for (const t of visibleTiles()) {
+      const exact = tileImage(t, labels, true);
+      const a = exact ? Math.min(1, (t1 - exact.e.at) / TILE_FADE) : 0;
+      if (a < 1) {
+        const old = tileImage(t, labels, false);
+        if (old) {
+          ctx.drawImage(old.e.img, old.sx, old.sy, old.sw, old.sh, t.px, t.py, t.size, t.size);
+          out.any = true;
+        }
+      }
+      if (!exact) continue;
+      out.any = true;
+      if (a < 1) out.fading = true;
+      ctx.globalAlpha = Math.max(0.01, a);
+      ctx.drawImage(exact.e.img, t.px, t.py, t.size, t.size);
+      ctx.globalAlpha = 1;
+    }
+    return out;
+  }
+
+  /** Pohja: oma pohjakartta heti (ja varalla), tiilet sen päälle. Kun kaikki tiilet ovat valmiina, omaa ei tarvitse piirtää. */
   function drawBase() {
     const ctx = baseCv.getContext('2d');
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    drawBasemap(ctx, S.view, S.maps[S.mapName] || null, PALETTE[dark() ? 'dark' : 'light']);
+    ctx.imageSmoothingEnabled = true;
+    const t1 = pnow();
+    const full = S.tilesOn && visibleTiles().every((t) => {
+      const e = store.peek(tileUrl(t, false));
+      return e && t1 - e.at >= TILE_FADE;
+    });
+    if (!full) drawBasemap(ctx, S.view, S.maps[S.mapName] || null, PALETTE[dark() ? 'dark' : 'light']);
+    if (drawTiles(ctx, false).fading) queueTiles();
+  }
+
+  /** Paikannimet sään päällä (oma kerros), jotta kaupungit ja tiet tunnistaa myös sateen alta. Palauttaa true, jos näkyvyys muuttui. */
+  function drawLabels() {
+    const ctx = lblCv.getContext('2d');
+    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    ctx.clearRect(0, 0, S.view.w, S.view.h);
+    ctx.imageSmoothingEnabled = true;
+    const r = drawTiles(ctx, true);
+    if (r.fading) queueTiles();
+    if (r.any === S.lblShown) return false;
+    S.lblShown = r.any;
+    return true;
+  }
+
+  function queueTiles() {
+    if (tileRaf || !S.open) return;
+    tileRaf = requestAnimationFrame(() => {
+      tileRaf = 0;
+      if (!S.open || !S.view) return;
+      S.tilesOn = S.tilesOn && !store.down; // palvelu ei vastaa: oma pohjakartta ja kaupunkinimet
+      drawBase();
+      if (drawLabels()) drawMarks();
+      updateAttr();
+    });
   }
 
   function drawMarks() {
@@ -154,12 +278,25 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       .map((q) => $(q)?.getBoundingClientRect())
       .filter((r) => r && r.width)
       .map((r) => ({ x0: r.left - sr.left - 4, y0: r.top - sr.top - 4, x1: r.right - sr.left + 4, y1: r.bottom - sr.top + 4 }));
-    const labels = placeLabels(S.view, cities, { skip: me, skipW: p.name ? p.name.length * 7.4 + 26 : 0, avoid });
+    // Kun karttatiilien nimet näkyvät, omia kaupunkinimiä ei piirretä (ei samaa nimeä kahdesti). Oma paikka näkyy aina.
+    const labels = S.lblShown ? [] : placeLabels(S.view, cities, { skip: me, skipW: p.name ? p.name.length * 7.4 + 26 : 0, avoid });
     const own = p.name ? `<span class="mv-label mv-here" style="left:${(me[0] + 12).toFixed(1)}px;top:${me[1].toFixed(1)}px">${esc(p.name)}</span>` : '';
     marks.innerHTML =
       labels.map((l) => `<span class="mv-label" style="left:${l.x.toFixed(1)}px;top:${l.y.toFixed(1)}px">${esc(l.name)}</span>`).join('') +
       own +
-      `<i class="mv-me" style="left:${me[0].toFixed(1)}px;top:${me[1].toFixed(1)}px"></i>`;
+      `<i class="mv-me" style="left:${me[0].toFixed(1)}px;top:${me[1].toFixed(1)}px"></i>` +
+      gpsHtml(); // oma sijainti päällimmäisenä, vaikka valittu paikka olisi samassa kohdassa
+  }
+
+  /** GPS-piste ja tarkkuusympyrä (säde metreinä -> näytön pikseleinä). */
+  function gpsHtml() {
+    const g = S.gps;
+    if (!g) return '';
+    const [x, y] = project(S.view, g.lon, g.lat);
+    const r = g.acc / ((EARTH_M * Math.cos((g.lat * Math.PI) / 180)) / S.view.scale);
+    const pos = `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px`;
+    const ring = r > 10 && r < 4000 ? `<i class="mv-acc" style="${pos};width:${(2 * r).toFixed(1)}px;height:${(2 * r).toFixed(1)}px"></i>` : '';
+    return `${ring}<i class="mv-gps" style="${pos}"></i>`;
   }
 
   function fieldLayer(sample) {
@@ -178,6 +315,8 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   /** Kuva (tutkakuva tai laskettu ennuste), jonka alue on maailmakoordinaateissa, näkymään. */
   function drawBox(ctx, img, box) {
     const v = S.view;
+    // Hyvin lähellä tutkan kuvapiste on monta näytön pikseliä: ilman pehmennystä reunat pysyvät terävinä eivätkä haalistu.
+    ctx.imageSmoothingEnabled = ((box.x1 - box.x0) * v.scale) / (img.width || 1) < 4;
     ctx.drawImage(img, (box.x0 - v.cx) * v.scale + v.w / 2, (box.y0 - v.cy) * v.scale + v.h / 2, (box.x1 - box.x0) * v.scale, (box.y1 - box.y0) * v.scale);
   }
 
@@ -246,11 +385,9 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     if (S.tab === 'radar') {
       const step = S.tl?.steps[S.idx];
       const im = stepImage(step);
-      hint(step && !im ? pendingText(step) : '');
+      hint((step && !im && pendingText(step)) || S.gpsMsg);
       if (!im) return;
-      ctx.globalAlpha = step.kind === 'model' ? 1 : 0.9;
-      im.draw(ctx);
-      ctx.globalAlpha = 1;
+      im.draw(ctx); // täysi peittävyys kuten Ilmatieteen laitoksen kuvissa; paikannimet ovat päällä omana kerroksenaan
       return;
     }
     const d = S.gridData;
@@ -299,7 +436,9 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     const name = pickBasemap(S.view, BASEMAPS);
     if (name && !S.maps[name]) loadBasemap(name);
     S.mapName = name;
+    wantTilesBase();
     drawBase();
+    drawLabels();
     drawMarks();
     drawWx();
   }
@@ -564,7 +703,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       if (es.some(([, e]) => !e || e.state === 'wait')) return null;
       const ok = es.filter(([, e]) => e.state === 'ok');
       if (ok.length < 2 || ok[ok.length - 1][0].t !== t0) return { fail: true };
-      return { box: S.box, list: ok.map(([o, e]) => ({ t: o.t, draw: (ctx, w, h) => ctx.drawImage(e.bmp, 0, 0, w, h) })) };
+      return { box: S.box, size: [S.box.w, S.box.h], list: ok.map(([o, e]) => ({ t: o.t, draw: (ctx, w, h) => ctx.drawImage(e.bmp, 0, 0, w, h) })) };
     }
     const v = S.view;
     const ts = tilesFor(v, tileZoom(v));
@@ -577,6 +716,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     const box = { x0: v.cx - v.w / 2 / v.scale, x1: v.cx + v.w / 2 / v.scale, y0: v.cy - v.h / 2 / v.scale, y1: v.cy + v.h / 2 / v.scale };
     return {
       box,
+      size: [v.w, v.h],
       list: picks.map((o) => ({
         t: o.t,
         draw: (ctx, w, h) => {
@@ -607,9 +747,10 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
 
   /**
    * Tutkaennuste paloina: lähtökuvat pikseleiksi, liikevektorit jokaisesta kuvaparista, liikekenttä ja sitten
-   * jokainen ennusteaskel omana palanaan. Pienempi laskentakangas heikoilla laitteilla.
+   * jokainen ennusteaskel omana palanaan. Liike lasketaan pienemmästä kuvasta (heikoilla laitteilla vielä pienemmästä),
+   * mutta uusin kuva siirretään omalla tarkkuudellaan, joten ennuste on yhtä terävä kuin havainto.
    */
-  function runNowcast(seq, { box, list }) {
+  function runNowcast(seq, { box, size, list }) {
     const job = S.nc;
     job.state = 'run';
     job.frames = [];
@@ -625,6 +766,11 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     cv.width = nw;
     cv.height = nh;
     const cx = cv.getContext('2d', { willReadFrequently: true });
+    const kf = Math.min(1, (lite() ? 512 : 768) / Math.max(size[0], size[1]));
+    const fw = Math.max(16, Math.round(size[0] * kf));
+    const fh = Math.max(16, Math.round(size[1] * kf));
+    const cell = [(NC_CELL * fw) / nw, (NC_CELL * fh) / nh]; // liikekentän solu täyden tarkkuuden kuvapisteinä
+    let buf = null;
     const fields = [];
     const vecs = [];
     let base = null;
@@ -639,7 +785,20 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
         const d = cx.getImageData(0, 0, nw, nh).data; // heittää SecurityErrorin, jos kuva ei ole luettava
         stripNoData(d); // tutkan ulkopuolinen harmaa peite ei ole sadetta
         fields.push({ t: inp.t, ...rainField(d, nw, nh, NC_CELL) });
-        if (i === list.length - 1) base = premultiply(d);
+        if (i === list.length - 1) {
+          // Uusin kuva omalla tarkkuudellaan (Ilmatieteen laitoksen kuva 1:1). Heikoilla laitteilla pienennetään lähimmän
+          // pisteen menetelmällä, jotta värit pysyvät selitteen väreinä (pehmennys sekoittaisi naapurivärejä).
+          const full = document.createElement('canvas');
+          full.width = fw;
+          full.height = fh;
+          const fx = full.getContext('2d', { willReadFrequently: true });
+          fx.imageSmoothingEnabled = false;
+          inp.draw(fx, fw, fh);
+          const fd = fx.getImageData(0, 0, fw, fh).data;
+          stripNoData(fd);
+          base = premultiply(fd);
+          buf = new Float32Array(base.length);
+        }
       }),
     );
     for (let i = 0; i < list.length - 1; i++) {
@@ -660,14 +819,12 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       tasks.push(() => {
         const g = fields[fields.length - 1];
         disp = nextDisplacement(disp, field.u, field.v, g.w, g.h, NC_STEP);
-        const { fade, blur } = ncDecay(lead, pxKm);
-        const buf = advect(base, nw, nh, disp, g.w, g.h, NC_CELL, fade);
-        boxBlur(buf, nw, nh, blur);
-        const out = new ImageData(nw, nh);
-        const { cover } = unpremultiply(buf, out.data);
+        advect(base, fw, fh, disp, g.w, g.h, cell, buf);
+        const out = new ImageData(fw, fh);
+        const { cover } = crispen(buf, out.data); // ei himmennystä eikä sumennusta: epävarmuus kerrotaan aikajanan tekstissä
         const c = document.createElement('canvas');
-        c.width = nw;
-        c.height = nh;
+        c.width = fw;
+        c.height = fh;
         c.getContext('2d').putImageData(out, 0, 0);
         job.frames[i] = { canvas: c, box, cover };
         job.ready++;
@@ -865,7 +1022,10 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
 
   function updateAttr() {
     const kind = S.kind;
-    const base = 'pohjakartta: Natural Earth';
+    // Karttatiilet: OpenStreetMap-aineisto (ODbL) ja CARTOn tyyli; jos tiilet eivät ole käytössä, oma pohjakartta.
+    const base = S.tilesOn
+      ? '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">©&nbsp;OpenStreetMap-tekijät</a> <a href="https://carto.com/attributions" target="_blank" rel="noopener">©&nbsp;CARTO</a>'
+      : 'pohjakartta: Natural Earth';
     const km = S.grid ? Math.max(5, Math.round((S.grid.dLat * 111.2) / 5) * 5) : 0;
     const om = `<a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>`;
     const fmi = '<a href="https://www.ilmatieteenlaitos.fi" target="_blank" rel="noopener">Ilmatieteen laitos</a> (CC BY 4.0)';
@@ -873,17 +1033,22 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     const radar = S.src === 'rv' ? rv : fmi;
     if (demo) {
       const what = kind === 'nowcast' ? ' Tutkaennuste (laskettu tutkan liikkeestä).' : kind === 'model' ? ' Malliennuste.' : '';
-      attr.innerHTML = `Esimerkkitila: kartan sää on keksittyä.${what} Pohjakartta: Natural Earth.`;
+      setAttr(`Esimerkkitila: kartan sää on keksittyä.${what} ${S.tilesOn ? `Kartta: ${base}` : 'Pohjakartta: Natural Earth.'}`);
       return;
     }
-    attr.innerHTML =
+    setAttr(
       kind === 'cloud'
         ? `Ennuste: ${om} (säämallit${km ? `, noin ${km} km:n ruudukko` : ''}) · ${base}`
         : kind === 'model'
           ? `Malliennuste (${om}${km ? `, noin ${km} km:n ruudukko` : ''}) · ${base}`
           : kind === 'nowcast'
             ? `Tutkaennuste (laskettu tutkan liikkeestä) · tutka: ${radar} · ${base}`
-            : `Tutka: ${radar} · havainnot ${S.src === 'rv' ? 10 : 5} min välein · ${base}`;
+            : `Tutka: ${radar} · havainnot ${S.src === 'rv' ? 10 : 5} min välein · ${base}`,
+    );
+  }
+
+  function setAttr(html) {
+    if (attr.innerHTML !== html) attr.innerHTML = html;
   }
 
   function setStep(i) {
@@ -994,12 +1159,114 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     return src === 'fmi' ? loadFmi(seq, now) : loadRv(seq, now);
   }
 
+  /** Keskitä: oma GPS-sijainti, jos se on tiedossa, muuten valittu paikka. */
   function recenter() {
-    const p = place();
-    S.moved = false;
+    const p = S.gps || place();
+    S.moved = Boolean(S.gps);
     S.view = makeView({ lon: p.lon, lat: p.lat, km: KM[S.tab], w: S.view.w, h: S.view.h });
     viewChanged();
   }
+
+  // ---------- Oma sijainti (GPS) ----------
+
+  async function geoState() {
+    try {
+      return (await globalThis.navigator.permissions.query({ name: 'geolocation' })).state;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** Seuranta kartan auki ollessa vain, jos lupa on jo annettu tai paikka on GPS-paikka: kartan avaaminen ei kysy lupaa. */
+  async function gpsAuto() {
+    if (!globalThis.navigator?.geolocation || S.gpsWatch != null) return;
+    const gpsPlace = getPlace()?.mode === 'gps';
+    const st = await geoState();
+    if (!S.open || st === 'denied' || (st !== 'granted' && !gpsPlace)) return;
+    gpsStart();
+  }
+
+  function gpsStart() {
+    const g = globalThis.navigator?.geolocation;
+    if (!g || S.gpsWatch != null) return Boolean(g);
+    S.gpsCalls++;
+    S.gpsWatch = g.watchPosition(gpsFix, gpsError, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    return true;
+  }
+
+  function gpsStop() {
+    if (S.gpsWatch != null) globalThis.navigator?.geolocation?.clearWatch(S.gpsWatch);
+    S.gpsWatch = null;
+  }
+
+  function gpsFix(pos) {
+    if (!S.open) return;
+    const c = pos?.coords;
+    if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
+    S.gps = { lat: c.latitude, lon: c.longitude, acc: Number.isFinite(c.accuracy) ? c.accuracy : 0 };
+    if (S.gpsCenter) {
+      S.gpsCenter = false;
+      gpsNote('');
+      S.moved = true;
+      S.view = makeView({ lon: S.gps.lon, lat: S.gps.lat, km: Math.min(S.view.km, GPS_KM), w: S.view.w, h: S.view.h });
+      viewChanged();
+    } else drawMarks();
+  }
+
+  function gpsError(err) {
+    const asked = S.gpsCenter;
+    S.gpsCenter = false;
+    if (err?.code === 1) {
+      gpsStop(); // lupa evätty: ei kysytä uudelleen itsestään
+      S.gps = null;
+      drawMarks();
+    }
+    if (asked && S.open) {
+      gpsNote(err?.code === 1 ? 'Sijainnin käyttö on estetty. Salli se selaimen asetuksista.' : 'Sijaintia ei saatu juuri nyt.');
+      clearTimeout(gpsHintTimer);
+      gpsHintTimer = setTimeout(() => gpsNote(''), 6000);
+    }
+  }
+  let gpsHintTimer = 0;
+
+  /** Sijaintiviesti pysyy näkyvissä, vaikka aikajanan toisto vaihtaa kuvaa (drawWx näyttää sen, kun muuta kerrottavaa ei ole). */
+  function gpsNote(text) {
+    S.gpsMsg = text;
+    if (S.open) hint(text);
+  }
+
+  /** "Näytä sijaintini": kysyy luvan tarvittaessa (vain tästä painikkeesta) ja keskittää kartan sijaintiin. */
+  function locateMe() {
+    if (S.gps) {
+      S.moved = true;
+      S.view = makeView({ lon: S.gps.lon, lat: S.gps.lat, km: Math.min(S.view.km, GPS_KM), w: S.view.w, h: S.view.h });
+      viewChanged();
+      gpsStart();
+      return;
+    }
+    if (!globalThis.navigator?.geolocation) {
+      gpsNote('Tämä selain ei kerro sijaintia.');
+      return;
+    }
+    S.gpsCenter = true;
+    clearTimeout(gpsHintTimer);
+    gpsNote('Haetaan sijaintia…');
+    if (S.gpsWatch != null) gpsStop(); // uusi seuranta, jotta lupaa voi kysyä uudelleen
+    gpsStart();
+  }
+
+  // Taustalla sijaintia ei seurata (akku); palataan seurantaan, kun sivu tulee taas näkyviin.
+  globalThis.document?.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) {
+      if (S.gpsWatch != null) {
+        gpsStop();
+        S.gpsResume = true;
+      }
+    } else if (S.gpsResume) {
+      S.gpsResume = false;
+      if (S.open) gpsStart();
+    }
+  });
 
   function viewChanged() {
     drawAll();
@@ -1036,7 +1303,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   const pts = new Map();
   let g0 = null; // eleen alku: { view, m0, d0 }
   let lastTap = 0;
-  const layers = [baseCv, wxCv, marks];
+  const layers = [baseCv, wxCv, lblCv, marks];
 
   function mid() {
     const a = [...pts.values()];
@@ -1134,6 +1401,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       S.moved = true;
       viewChanged();
     } else if (act === 'recenter') recenter();
+    else if (act === 'locate') locateMe();
     else if (act === 'play') {
       S.userPaused = S.playing;
       play(!S.playing);
@@ -1197,6 +1465,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     drawAll();
     if (S.tab === 'radar') loadRadar();
     else loadGrid();
+    gpsAuto();
     requestAnimationFrame(() => root.classList.add('open'));
     setTimeout(() => $('[data-mv="close"]')?.focus({ preventScroll: true }), 60);
   }
@@ -1213,6 +1482,12 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     document.body.classList.remove('map-open');
     queue.length = 0;
     dropQueued(new Set());
+    store.stop(); // kesken olevat karttatiilet perutaan
+    gpsStop();
+    S.gps = null;
+    S.gpsCenter = false;
+    S.gpsResume = false;
+    S.gpsMsg = '';
     if (S.nc.state === 'run') S.nc.state = 'wait'; // kesken jäänyt ennuste lasketaan uudelleen seuraavalla avauksella
     setTimeout(() => {
       if (!S.open) root.hidden = true;
@@ -1262,7 +1537,36 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
         grid: S.grid ? S.grid.rows * S.grid.cols : 0,
         playing: S.playing,
         ready: S.tab === 'radar' ? ready(S.idx) : true,
+        z: S.view ? baseZoom(S.view) : 0,
+        tiles: S.view ? visibleTiles().map((t) => `${t.z}/${t.x}/${t.y}`) : [],
+        tilesOn: S.tilesOn,
+        tilesDown: store.down,
+        tileReq: store.stats.requested,
+        tileOk: store.stats.ok,
+        tileLoading: store.loading,
+        tileAborted: store.stats.aborted,
+        lblShown: S.lblShown,
+        gps: S.gps ? { ...S.gps } : null,
+        gpsWatch: S.gpsWatch != null,
+        gpsCalls: S.gpsCalls,
       };
+    },
+    /** Testeille: tutkaennusteen kuvan i värit (peittävyydet ja erilaiset värit). */
+    ncPixels: (i) => {
+      const f = S.nc.frames[i];
+      if (!f) return null;
+      const d = f.canvas.getContext('2d').getImageData(0, 0, f.canvas.width, f.canvas.height).data;
+      const colors = new Map();
+      let opaque = 0;
+      let partial = 0;
+      for (let k = 0; k < d.length; k += 4) {
+        if (d[k + 3] === 0) continue;
+        if (d[k + 3] === 255) opaque++;
+        else partial++;
+        const key = `${d[k]},${d[k + 1]},${d[k + 2]}`;
+        colors.set(key, (colors.get(key) || 0) + 1);
+      }
+      return { w: f.canvas.width, h: f.canvas.height, opaque, partial, colors: Object.fromEntries(colors) };
     },
     setStep,
     unproject: (x, y) => unproject(S.view, x, y),

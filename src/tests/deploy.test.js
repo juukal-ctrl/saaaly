@@ -99,7 +99,7 @@ test('versiotunnus on sama saaaly.js:ssä, sw.js:ssä ja version.json:ssa, ja ve
 
 // ---- Content-Security-Policy ----
 
-const LINK_ONLY = new Set(['www.ilmatieteenlaitos.fi', 'open-meteo.com', 'aistudio.google.com', 'www.w3.org', 'www.rainviewer.com']); // linkkejä tai nimiavaruuksia, ei verkkopyyntöjä
+const LINK_ONLY = new Set(['www.ilmatieteenlaitos.fi', 'open-meteo.com', 'aistudio.google.com', 'www.w3.org', 'www.rainviewer.com', 'www.openstreetmap.org', 'carto.com']); // linkkejä tai nimiavaruuksia, ei verkkopyyntöjä
 
 function csp() {
   const m = read('index.html').match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
