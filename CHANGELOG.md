@@ -1,5 +1,12 @@
 # Muutosloki
 
+## 1.3.0 – Uusi logo, joka seuraa aurinkoa
+
+- **Uusi merkki:** hehkuva aurinkopallo ja sen edessä punottu kromirata, sama aihe kuin kotisivun tuntiradassa, pastellitaivaalla. Korvaa vanhan tummansinisen kuvakkeen, joka oli edellisestä värimaailmasta.
+- **Logo vaihtaa väriä auringon mukaan:** aamu (persikka ja ruusu), päivä (pastelli), ilta (violetti ja vaaleanpunainen aurinko) ja yö (tumma violetti, aurinko vaihtuu kuuksi). Värit liukuvat samoilla rajoilla kuin taustan taivas. Elävä logo näkyy selaimen välilehden kuvakkeena sekä Tietoja-paneelissa ja tervetulokortissa.
+- Aloitusnäytön kuvake on uusi merkki päivän väreissä. Puhelin ei päivitä asennetun sovelluksen kuvaketta ajon aikana, joten se ei vaihda väriä. Androidissa kuvake päivittyy itsestään muutaman päivän kuluessa; iPhonessa sovellus pitää lisätä aloitusnäytölle uudelleen.
+- iPhonelle oma 180 px:n kuvake täydellä taustalla, ja Androidin käynnistysruudun tausta on nyt pastelli tummansinisen sijaan.
+
 ## 1.2.1 – Tihku ei ole "kuivaa"
 
 - Korjaus: etusivu saattoi sanoa "Kuivaa koko päivän", vaikka sääkuvake ja kuvaus näyttivät tihkua. Otsikko laski sateeksi vain tunnit, joilla useampi malli ennustaa vähintään 0,2 mm, kun kuvake näyttää sadetta jo 0,1 mm:stä. Nyt heikko sade kerrotaan samalla rajalla kuin kuvakkeessa: "Ajoittain tihkua klo 19 asti." tai "Kuivaa klo 17 asti, sitten tihkua." Sateenvarjoa tihkulle ei edelleenkään suositella.

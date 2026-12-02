@@ -9,8 +9,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b1530",
-  "theme_color": "#0b1530",
+  "background_color": "#efe1f6",
+  "theme_color": "#efe1f6",
   "categories": ["weather", "utilities"],
   "prefer_related_applications": false,
   "icons": [

@@ -8,6 +8,7 @@ import { icon, icon3d } from './icons.js';
 import { meteogram, RANGES } from './meteogram.js';
 import { sunEvents, dayLengthMs } from './sun.js';
 import { placeSubtitle } from './geo.js';
+import { logoSvg, LOGO_PAL } from './logo.js';
 import { FAV_MAX } from './favorites.js';
 import { hourAir, airWindow, grains } from './airquality.js';
 import { accuracyInfo } from './validation.js';
@@ -805,6 +806,7 @@ export function settingsSheetHtml({ hasKey, mode = 'internal', model, refreshMin
 export function welcomeHtml({ cities = [] }) {
   const chips = cities.map((c) => `<button class="pill sm" type="button" data-act="welcome-city" data-city="${esc(c)}">${esc(c)}</button>`).join('');
   return `
+    <div class="welcome-brand"><span class="app-logo" data-logo>${logoSvg(LOGO_PAL.paiva, { id: 'wl', label: '' })}</span><b>SääÄly</b></div>
     <h2>Näytä sää sijainnissasi</h2>
     <p>Sijainti lähetetään vain sääpalvelulle (Open-Meteo) ennusteen hakua varten. Sitä ei tallenneta palvelimelle, eikä sovellus seuraa sinua.</p>
     <div class="inline"><button class="btn" type="button" data-act="welcome-locate">Käytä sijaintiani</button><button class="btn ghost" type="button" data-act="open-search">Valitse paikkakunta</button></div>
@@ -817,7 +819,7 @@ export function aboutSheetHtml({ version, demo, sources = [] }) {
     <div class="sheet-head"><h2>Tietoja ja tietolähteet</h2><button class="icon-btn" type="button" data-act="close" aria-label="Sulje">${SVG.close}</button></div>
     <div class="sheet-scroll">
       <section class="set">
-        <h3>SääÄly ${esc(version)}</h3>
+        <h3 class="about-brand"><span class="app-logo" data-logo>${logoSvg(LOGO_PAL.paiva, { id: 'al', label: '' })}</span>SääÄly ${esc(version)}</h3>
         <p class="note">SääÄly yhdistää usean säämallin ennusteen yhdeksi ja kertoo tuloksen suomeksi. Luvut laskee koodi, selitykset kirjoittaa sovelluksen oma laskenta tai valinnaisesti Gemini. Kokeiluversio: tärkeissä päätöksissä ja vaaratilanteissa katso <a href="https://www.ilmatieteenlaitos.fi/varoitukset" target="_blank" rel="noopener">Ilmatieteen laitoksen varoitukset</a>.</p>
         ${demo ? '<p class="note demo-note">Esimerkkitila: kaikki tiedot ovat tekaistuja.</p>' : ''}
       </section>

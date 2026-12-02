@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.2.1)
+# SääÄly – AI Weather (versio 1.3.0)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -146,9 +146,9 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (364 kpl)
+node --test tests/*.test.js            # yksikkötestit (368 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
-python3 tools/e2e.py                   # selaintestit (60 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
+python3 tools/e2e.py                   # selaintestit (61 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
 cd .. && git add -A && git commit && git push
 ```
@@ -158,6 +158,8 @@ GitHub Actions (`.github/workflows/ci.yml`, "Testit") ajaa saman jokaisessa push
 Esikatselu esimerkkidatalla: `node tools/build.mjs` tekee tiedoston `src/esikatselu.html`, joka toimii ilman verkkoa. Osoitteen perään voi lisätä `?demo=rain`, `snow`, `thunder`, `fog` tai `clear` ja ajan, esimerkiksi `&at=2026-10-14T23:30:00%2B03:00`.
 
 Rakenne: `js/headline.js` (etusivun, Tunnit-, Viikko- ja Varmuus-sivujen otsikot), `js/views.js` (sivujen HTML), `js/app.js` (tila, sivut ja päivitys), `js/cube.js` (sivukuutio ja sen kääntö), `js/mapview.js` ja `js/geomap.js` (kartta: Tutka ja Pilvet), `js/blend.js` (mallien yhdistäminen ja sadejaksot), `js/advice.js` (takki, sateenvarjo, liukkaus), `js/meteogram.js` (sääkaavio), `js/sky.js` (animoitu taivas). Chatin oma vastausmoottori: `js/nlu.js`, `js/answer.js` ja `js/gazetteer.js`. Valinnaiset lähteet: `js/sources.js` (varmistus ja odotusajat), `js/nowcast.js` (tutkaennuste), `js/warnings.js` (varoitukset) ja `js/observations.js` (havainnot).
+
+Logo on `js/logo.js`: sama merkki on sovelluksen sisällä ja selaimen välilehdessä (värit auringon mukaan) sekä aloitusnäytön kuvakkeena (päivän värit). Kuvakkeet tehdään komennolla `python3 tools/make-icons.py`.
 
 Kartan pohja on kansiossa `maps/`; se tehdään Natural Earthin aineistosta skriptillä `tools/basemap.py` (ohje skriptin alussa).
 

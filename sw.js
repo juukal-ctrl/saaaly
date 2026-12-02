@@ -4,9 +4,9 @@
 // (esim. pohjakartat) tallentuvat ensimmäisellä haulla ilman kyselyosaa, joten tiedostojen määrä on rajattu.
 // Sää- ja tekoälykutsut eivät kulje tämän kautta. Käännös korvaa BUILD-tunnuksen (tools/build.mjs).
 
-const BUILD = '85d8353ef1';
+const BUILD = '4718e61289';
 const CACHE = 'saaaly-' + BUILD;
-const SHELL = ['./', 'index.html', 'crash.js', 'saaaly.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png',
+const SHELL = ['./', 'index.html', 'crash.js', 'saaaly.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-apple-180.png', 'icon-512.png',
   'wx-d-cloud.webp', 'wx-d-part.webp', 'wx-d-part_cloud.webp', 'wx-d-part_sun.webp', 'wx-d-rain.webp', 'wx-d-snow.webp', 'wx-d-storm.webp', 'wx-d-sun.webp', 'wx-n-cloud.webp', 'wx-n-moon.webp', 'wx-n-moonpart.webp', 'wx-n-rain.webp', 'wx-n-snow.webp', 'wx-n-storm.webp', 'trk-d.webp', 'trk-n.webp',
   'braid.webp', 'cap.webp', 'pearls.webp', 'inter-display-regular.woff', 'inter-display-medium.woff', 'inter-display-semibold.woff', 'inter-display-bold.woff'];
 const NET_TIMEOUT_MS = 3000;

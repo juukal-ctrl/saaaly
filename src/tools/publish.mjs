@@ -16,6 +16,7 @@ const EXPECTED = [
   'icon-192.png',
   'icon-512.png',
   'icon-maskable-512.png',
+  'icon-apple-180.png',
   'icon.svg',
   'index.html',
   'manifest.webmanifest',

@@ -1259,6 +1259,25 @@ with sync_playwright() as pw:
         assert not [e for e in page13.errors if 'Failed to load resource' not in e and 'validation-data' not in e], page13.errors[:3]
     check('osuvuus: epäonnistunut lähde ei näy käyttäjälle', t_acc_fail)
     ctx13.close()
+
+    print('Logo')
+    ctx14, page14 = new_page(browser)
+    def t_logo():
+        favs = {}
+        for name, at in (('päivä', '2026-10-14T13:00:00%2B03:00'), ('yö', '2026-10-14T23:30:00%2B03:00')):
+            page14.goto(BASE + f'?demo=clear&at={at}')
+            expect(page14.locator('.temp')).to_be_visible(timeout=15000)
+            expect(page14.locator('link[rel="icon"]')).to_have_attribute('href', re.compile(r'^data:image/svg\+xml'))
+            favs[name] = page14.get_attribute('link[rel="icon"]', 'href')
+            page14.click('.menu-btn')
+            page14.locator('[data-act=open-about]:visible').first.click()
+            logo = page14.locator('#sheetPanel .about-brand .app-logo svg')
+            expect(logo).to_be_visible()
+            assert logo.get_attribute('aria-hidden') == 'true', 'logo on koriste: nimi on vieressä tekstinä'
+            page14.keyboard.press('Escape')
+        assert favs['päivä'] != favs['yö'], 'välilehden kuvake ei vaihtunut auringon mukaan'
+    check('logo: välilehden kuvake ja Tietoja-paneelin logo vaihtavat väriä auringon mukaan', t_logo)
+    ctx14.close()
     browser.close()
 
 print(f'\n{len(passed)} läpi, {len(failed)} epäonnistui')

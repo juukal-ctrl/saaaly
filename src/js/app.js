@@ -8,6 +8,7 @@ import { blendForecast, nowPosition, snapshot } from './blend.js';
 import { searchPlaces, reverseGeocode, getPosition, placeKey, haversineKm, FI_CITIES } from './geo.js';
 import { sunPosition, moonInfo } from './sun.js';
 import { createSky, skyColors, isLightSky } from './sky.js';
+import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
 import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
@@ -26,7 +27,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -79,6 +80,7 @@ const el = {
   sheet: $('#sheet'),
   panel: $('#sheetPanel'),
   theme: $('meta[name="theme-color"]'),
+  favicon: $('link[rel="icon"]'),
 };
 
 // ---------- Tila ----------
@@ -443,7 +445,7 @@ async function refreshWarnings({ ignoreAge = false } = {}) {
 function renderWelcome() {
   const show = state.first && !state.sheet;
   el.welcome.hidden = !show;
-  patch('welcome', el.welcome, show ? welcomeHtml({ cities: FI_CITIES.slice(0, 10).map((c) => c[0]) }) : '');
+  if (patch('welcome', el.welcome, show ? welcomeHtml({ cities: FI_CITIES.slice(0, 10).map((c) => c[0]) }) : '')) renderLogos(el.welcome);
 }
 
 // ---------- Sääkaavio ----------
@@ -766,6 +768,27 @@ function updateSky(snap = false) {
   const st = skyStateFor();
   sky.set(st, { snap: snap || reduceMotion });
   setThemeColor(st.alt);
+  updateLogo(st.alt, st.bearing);
+}
+
+// Logo seuraa aurinkoa: selaimen välilehden kuvake ja sovelluksen sisäiset logot (data-logo). Aloitusnäytön kuvake on kiinteä.
+let logoKey = '';
+function updateLogo(alt, bearing) {
+  const morning = Number.isFinite(bearing) ? bearing < 180 : true; // aurinko idässä: aamu
+  const key = `${Math.round(alt * 2) / 2}|${morning}`; // puolen asteen tarkkuus riittää, eikä kuvaketta piirretä turhaan
+  if (key === logoKey) return;
+  logoKey = key;
+  const pal = logoPalette(alt, morning);
+  state.logoPal = pal;
+  el.favicon?.setAttribute('href', logoDataUrl(pal));
+  renderLogos();
+}
+
+function renderLogos(root = document) {
+  if (!state.logoPal) return;
+  root.querySelectorAll('[data-logo]').forEach((n, i) => {
+    n.innerHTML = logoSvg(state.logoPal, { id: `lg${i}`, label: '' });
+  });
 }
 
 // ---------- Välimuisti ----------
@@ -1309,6 +1332,7 @@ function openSheet(kind) {
   el.panel.dataset.kind = kind;
   el.panel.setAttribute('aria-label', TITLES[kind]);
   el.panel.innerHTML = sheetContent(kind);
+  renderLogos(el.panel);
   if (kind === 'chat') {
     chatShown = 0;
     renderChat();

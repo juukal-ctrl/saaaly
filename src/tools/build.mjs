@@ -122,7 +122,7 @@ const svg = existsSync(svgPath) ? readFileSync(svgPath, 'utf8') : '';
 html = html
   .replace('<link rel="stylesheet" href="css/app.css">', () => `<style>\n${css}\n</style>`)
   .replace('<link rel="manifest" href="manifest.webmanifest">\n', '')
-  .replace('<link rel="apple-touch-icon" href="icons/icon-192.png">\n', '')
+  .replace('<link rel="apple-touch-icon" href="icons/icon-apple-180.png">\n', '')
   .replace('<link rel="icon" href="icons/icon.svg" type="image/svg+xml">', () => (svg ? `<link rel="icon" href="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}">` : ''))
   .replace('<script src="crash.js"></script>', () => `<script>\n${readFileSync(join(root, 'crash.js'), 'utf8')}</script>`)
   .replace('<script src="saaaly.js" defer></script>', () => {

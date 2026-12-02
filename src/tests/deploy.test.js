@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const site = join(root, 'julkaise');
 const HINT = ' (aja: node tools/build.mjs)';
-const EXPECTED = ['index.html', 'crash.js', 'saaaly.js', 'app.css', 'sw.js', 'version.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+const EXPECTED = ['index.html', 'crash.js', 'saaaly.js', 'app.css', 'sw.js', 'version.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'icon-apple-180.png'];
 const WX = 'd-cloud d-part d-part_cloud d-part_sun d-rain d-snow d-storm d-sun n-cloud n-moon n-moonpart n-rain n-snow n-storm'.split(' ').map((n) => `wx-${n}.webp`).concat(['trk-d.webp', 'trk-n.webp', 'braid.webp', 'cap.webp', 'pearls.webp']);
 const FONTS = ['inter-display-regular.woff', 'inter-display-medium.woff', 'inter-display-semibold.woff', 'inter-display-bold.woff'];
 const MAPS = ['map-nordic.json', 'map-europe.json'];
@@ -41,7 +41,7 @@ test('julkaise/ vastaa lähdekansiota (ei vanhentuneita kopioita)', () => {
   same(join(site, 'crash.js'), join(root, 'crash.js'), 'crash.js');
   // julkaistussa tyylitiedostossa kuvapolut on litistetty (url(../icons/x) -> url(x))
   assert.equal(read('app.css'), readFileSync(join(root, 'css/app.css'), 'utf8').replace(/url\(\.\.\/(?:icons|fonts)\//g, 'url('), `app.css on vanhentunut${HINT}`);
-  for (const f of ['icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', ...WX]) same(join(site, f), join(root, 'icons', f), f);
+  for (const f of ['icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'icon-apple-180.png', ...WX]) same(join(site, f), join(root, 'icons', f), f);
   for (const f of FONTS) same(join(site, f), join(root, 'fonts', f), f);
   same(join(site, 'inter-OFL.txt'), join(root, 'fonts', 'OFL.txt'), 'inter-OFL.txt');
   for (const f of ['index.html', 'manifest.webmanifest', 'sw.js']) {
@@ -54,7 +54,7 @@ test('julkaise/ vastaa lähdekansiota (ei vanhentuneita kopioita)', () => {
 
 test('index.html, manifest ja service worker viittaavat vain julkaise/-kansion tiedostoihin suhteellisilla poluilla', () => {
   const { fromHtml, manifest, fromManifest, shell } = refs();
-  for (const need of ['crash.js', 'saaaly.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png']) assert.ok(fromHtml.includes(need), `index.html ei viittaa tiedostoon ${need}`);
+  for (const need of ['crash.js', 'saaaly.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-apple-180.png']) assert.ok(fromHtml.includes(need), `index.html ei viittaa tiedostoon ${need}`);
   const files = new Set(names());
   for (const ref of [...fromHtml, ...fromManifest, ...shell].filter(isLocal)) {
     assert.ok(!ref.startsWith('/'), `polku ei saa alkaa kauttaviivalla (projektisivu on alipolussa): ${ref}`);
