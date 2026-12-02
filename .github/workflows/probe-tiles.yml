@@ -1,0 +1,41 @@
+# Kertaluonteinen selvitys: karttatiilien SISÄLTÖ (ei vain vastauskoodi). Poistetaan selvityksen jälkeen.
+name: Selvitä karttatiilet 2
+on:
+  push:
+    branches: ['ccr-**']
+    paths: ['.github/workflows/probe-tiles.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: pip install pillow >/dev/null
+      - run: |
+          python3 - <<'PY'
+          import io, urllib.request
+          from PIL import Image
+          # Turku: z12 x=2301 y=1162 ; z15 x=18410 y=9300
+          H={'Referer':'https://juukal-ctrl.github.io/saaaly/','Origin':'https://juukal-ctrl.github.io','User-Agent':'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36'}
+          U=[
+           ('carto voyager', 'https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/12/2301/1162@2x.png'),
+           ('osm z12', 'https://tile.openstreetmap.org/12/2301/1162.png'),
+           ('osm z15', 'https://tile.openstreetmap.org/15/18410/9300.png'),
+           ('esri lightgray', 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/12/1162/2301'),
+           ('esri ref', 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/12/1162/2301'),
+           ('esri street', 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/12/1162/2301'),
+           ('openfreemap', 'https://tiles.openfreemap.org/styles/liberty'),
+          ]
+          for name,u in U:
+            try:
+              r=urllib.request.urlopen(urllib.request.Request(u,headers=H),timeout=20); b=r.read()
+              ct=r.headers.get('content-type'); ac=r.headers.get('access-control-allow-origin')
+              info=''
+              if ct and ct.startswith('image'):
+                im=Image.open(io.BytesIO(b)).convert('RGB'); cols=len(set(im.getdata()))
+                info=f'{im.size} värejä {cols}'
+              print(f'{name}: HTTP {r.status} {ct} {len(b)} t CORS={ac} {info}')
+            except Exception as e:
+              print(f'{name}: VIRHE {e}')
+          PY
