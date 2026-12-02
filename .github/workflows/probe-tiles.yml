@@ -1,0 +1,25 @@
+# Kertaluonteinen selvitys: karttatiilipalveluiden saatavuus ja CORS (poistetaan selvityksen jälkeen).
+name: Selvitä karttatiilet
+on:
+  push:
+    branches: ['ccr-**']
+    paths: ['.github/workflows/probe-tiles.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          for u in \
+            https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/10/582/296@2x.png \
+            https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/10/582/296@2x.png \
+            https://a.basemaps.cartocdn.com/dark_nolabels/10/582/296@2x.png \
+            https://a.basemaps.cartocdn.com/dark_only_labels/10/582/296@2x.png \
+            https://a.basemaps.cartocdn.com/light_nolabels/14/9330/4747@2x.png \
+            https://tile.openstreetmap.org/10/582/296.png ; do
+            echo "== $u"
+            curl -sS -m 20 -D - -o /tmp/t.png -H 'Origin: https://juukal-ctrl.github.io' -H 'Referer: https://juukal-ctrl.github.io/saaaly/' -A 'Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile' "$u" | grep -i -E '^(HTTP|content-type|access-control|cache-control)' || true
+            ls -la /tmp/t.png | awk '{print "koko", $5}'
+          done
