@@ -1,10 +1,11 @@
 // geomap.js: kartan laskenta ilman DOMia. Web Mercator -projektio (sama kuin karttatiilissä), näkymä ja tiilet,
-// pohjakartan purku ja piirto kankaalle, ennusteruudukko (Open-Meteo: monta pistettä yhdellä haulla) ja värit.
+// karttatiilien osoitteet (CARTO, OpenStreetMap-aineisto), sovelluksen oman pohjakartan purku ja piirto kankaalle,
+// ennusteruudukko (Open-Meteo: monta pistettä yhdellä haulla) ja värit.
 
 export const TILE = 256;
 const D2R = Math.PI / 180;
 const EARTH_KM = 40075.017;
-export const KM_MIN = 60;
+export const KM_MIN = 0.5; // katutaso (puhelimessa noin tiilitaso 16)
 export const KM_MAX = 1600;
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -90,6 +91,24 @@ export function tilesFor(view, z) {
     }
   }
   return out;
+}
+
+// ---------- Karttatiilet (CARTO: Voyager päivällä, Dark Matter tummassa teemassa) ----------
+
+// Neljä rinnakkaista palvelinta; tiili valitsee aina saman (selaimen välimuisti osuu). Nimet kirjoitettu auki, jotta
+// tools/build.mjs:n CSP-lista ja tests/deploy.test.js löytävät ne.
+export const CARTO_HOSTS = ['https://a.basemaps.cartocdn.com', 'https://b.basemaps.cartocdn.com', 'https://c.basemaps.cartocdn.com', 'https://d.basemaps.cartocdn.com'];
+export const BASE_ZMAX = 18; // tätä tarkempaa tasoa ei haeta, vaan tiiliä venytetään
+
+/** Pohjakartan tiilitaso: lähin kokonainen taso (tiili näkyy 0,71–1,41-kertaisena). */
+export function baseZoom(view, max = BASE_ZMAX) {
+  return clamp(Math.round(Math.log2(view.scale / TILE)), 1, max);
+}
+
+/** Karttatiilen osoite: pohja ilman nimiä tai pelkät nimet (piirretään sään päälle). retina = 512 px:n tiili. */
+export function baseTileUrl(t, { dark = false, labels = false, retina = true } = {}) {
+  const style = dark ? (labels ? 'dark_only_labels' : 'dark_nolabels') : labels ? 'rastertiles/voyager_only_labels' : 'rastertiles/voyager_nolabels';
+  return `${CARTO_HOSTS[(t.x + t.y) % 4]}/${style}/${t.z}/${t.x}/${t.y}${retina ? '@2x' : ''}.png`;
 }
 
 /** RainViewerin tiili: 256 px, värimaailma Universal Blue (2) ja pehmennys; lumi samoilla väreillä kuin sade (1_0), jotta se näkyy vaalealla kartalla. */
@@ -211,15 +230,16 @@ export function placeLabels(view, cities, { max = 14, skip = null, skipW = 0, av
 /** Säännöllinen lat/lon-ruudukko näkymän ympärille: väli noin stepKm, enintään maxPts pistettä. */
 export function makeGrid(view, { stepKm = Math.max(12, Math.min(60, view.km / 12)), maxPts = 250, margin = 0.08 } = {}) {
   const b = viewBounds(view);
-  const mx = (b.e - b.w) * margin;
-  const my = (b.n - b.s) * margin;
+  const latMid = (b.s + b.n) / 2;
+  let dLat = stepKm / 111.2;
+  let dLon = stepKm / (111.32 * Math.cos(latMid * D2R));
+  // Reunus vähintään kolme neljännestä ruudusta: lähelle zoomattuna pieni siirto ei vaadi uutta hakua.
+  const mx = Math.max((b.e - b.w) * margin, dLon * 0.75);
+  const my = Math.max((b.n - b.s) * margin, dLat * 0.75);
   const w = b.w - mx;
   const e = b.e + mx;
   const s = b.s - my;
   const n = b.n + my;
-  const latMid = (s + n) / 2;
-  let dLat = stepKm / 111.2;
-  let dLon = stepKm / (111.32 * Math.cos(latMid * D2R));
   let rows = Math.ceil((n - s) / dLat) + 1;
   let cols = Math.ceil((e - w) / dLon) + 1;
   for (let i = 0; rows * cols > maxPts && i < 40; i++) {

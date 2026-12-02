@@ -182,3 +182,115 @@ test('kartta: esimerkkitilan tutkakuva on oikean kokoinen PNG, tulevalle ajalle 
   const err = await fetchFn(base + '2026-10-14T11:00:00Z');
   assert.match(err.headers.get('content-type'), /xml/);
 });
+
+// ---------- Karttatiilet (CARTO) ----------
+
+test('kartta: karttatiilien osoitteet, palvelimen valinta ja tiilitaso katutasolle asti', async () => {
+  const { baseZoom, baseTileUrl, CARTO_HOSTS, BASE_ZMAX } = await import('../js/geomap.js');
+  assert.equal(baseTileUrl({ z: 10, x: 582, y: 296 }), 'https://c.basemaps.cartocdn.com/rastertiles/voyager_nolabels/10/582/296@2x.png');
+  assert.equal(baseTileUrl({ z: 10, x: 583, y: 296 }, { labels: true }), 'https://d.basemaps.cartocdn.com/rastertiles/voyager_only_labels/10/583/296@2x.png');
+  assert.equal(baseTileUrl({ z: 10, x: 584, y: 296 }, { dark: true }), 'https://a.basemaps.cartocdn.com/dark_nolabels/10/584/296@2x.png');
+  assert.equal(baseTileUrl({ z: 3, x: 1, y: 0 }, { dark: true, labels: true, retina: false }), 'https://b.basemaps.cartocdn.com/dark_only_labels/3/1/0.png');
+  assert.equal(CARTO_HOSTS.length, 4);
+  // Katutaso: puhelimessa vähintään taso 16, eikä tiiliä ole koskaan liikaa
+  const street = makeView({ lon: 22.27, lat: 60.45, km: KM_MIN, w: 412, h: 915 });
+  assert.ok(KM_MIN <= 0.6 && baseZoom(street) >= 16 && baseZoom(street) <= BASE_ZMAX, `${baseZoom(street)}`);
+  for (const km of [KM_MIN, 2, 17, 320, KM_MAX]) {
+    const v = makeView({ lon: 22.27, lat: 60.45, km, w: 412, h: 915 });
+    const n = tilesFor(v, baseZoom(v)).length;
+    assert.ok(n >= 2 && n <= 28, `${km} km: ${n} tiiltä`);
+  }
+  // Leveällä näytöllä taso ei ylitä rajaa, vaan tiiliä venytetään
+  assert.equal(baseZoom(makeView({ lon: 22.27, lat: 60.45, km: KM_MIN, w: 2400, h: 1400 })), BASE_ZMAX);
+});
+
+/** Hallittava fetch: jokainen kutsu jää odottamaan, kunnes testi vastaa. */
+function fakeFetch() {
+  const calls = [];
+  const fn = (url, opts) =>
+    new Promise((resolve, reject) => {
+      const c = { url, opts, ok: () => resolve({ ok: true, headers: { get: () => 'image/png' }, blob: async () => url }), fail: () => reject(new Error('verkko')) };
+      opts?.signal?.addEventListener('abort', () => reject(new Error('peruttu')));
+      calls.push(c);
+    });
+  return { fn, calls };
+}
+const tick = async () => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+test('karttatiilet: vain pyydetyt, enintään 6 kerrallaan, siirto perii vanhat haut, muisti rajattu', async () => {
+  const { createTileStore } = await import('../js/basetiles.js');
+  const { fn, calls } = fakeFetch();
+  const closed = [];
+  let loaded = 0;
+  const st = createTileStore({ fetchFn: fn, decode: async (b) => ({ id: b, width: 512, height: 512, close: () => closed.push(b) }), onLoad: () => loaded++, keep: 10 });
+  const A = Array.from({ length: 12 }, (_, i) => `a${i}`);
+  assert.equal(st.want(A), true);
+  await tick();
+  assert.deepEqual(calls.map((c) => c.url), A.slice(0, 6), 'tärkeimmät ensin, enintään 6 kerrallaan');
+  calls[0].ok();
+  calls[1].ok();
+  await tick();
+  assert.equal(loaded, 2);
+  assert.ok(st.get('a0') && st.get('a1') && !st.get('a2'));
+  assert.equal(calls.length, 8, 'vapautuneet paikat täytetään jonosta');
+  // Kartta siirtyi: vanhat kesken olevat haut perutaan, jonossa olevia ei haeta lainkaan
+  const B = Array.from({ length: 4 }, (_, i) => `b${i}`);
+  st.want(B);
+  await tick();
+  assert.ok(calls.slice(2, 8).every((c) => c.opts.signal.aborted), 'vanhan näkymän hakuja ei peruttu');
+  assert.ok(!calls.some((c) => /^a(8|9|10|11)$/.test(c.url)), 'jonossa ollut vanha tiili haettiin');
+  assert.deepEqual(calls.slice(8).map((c) => c.url), B);
+  assert.equal(st.stats.aborted, 6);
+  // Valmiit tiilet jäävät muistiin (paluu vanhaan näkymään ei hae uudelleen), mutta enintään keep kappaletta
+  for (const c of calls.slice(8)) c.ok();
+  await tick();
+  st.want(['a0', 'a1', ...B]);
+  await tick();
+  assert.equal(calls.length, 12, 'muistissa oleva tiili haettiin uudelleen');
+  for (let r = 0; r < 3; r++) {
+    st.want(Array.from({ length: 6 }, (_, i) => `c${r}-${i}`));
+    await tick();
+    for (const c of calls.filter((x) => x.url.startsWith(`c${r}-`))) c.ok();
+    await tick();
+  }
+  assert.ok(st.size <= 10, `muistissa ${st.size}`);
+  assert.ok(closed.includes('a0') && closed.includes('b0'), 'vanhimpia kuvia ei vapautettu');
+});
+
+test('karttatiilet: jos yksikään tiili ei tule, hakeminen lopetetaan (oma pohjakartta jää)', async () => {
+  const { createTileStore } = await import('../js/basetiles.js');
+  const { fn, calls } = fakeFetch();
+  const st = createTileStore({ fetchFn: fn, decode: async () => ({}) });
+  st.want(Array.from({ length: 8 }, (_, i) => `t${i}`));
+  await tick();
+  for (const c of calls.slice()) c.fail();
+  await tick();
+  for (const c of calls.slice(6)) c.fail();
+  await tick();
+  assert.equal(st.down, true);
+  const n = calls.length;
+  assert.equal(st.want(['x1', 'x2']), false);
+  await tick();
+  assert.equal(calls.length, n, 'palvelun ollessa poissa haettiin silti');
+  // Kuva, joka ei ole kuva (esim. virhesivu), on epäonnistuminen
+  const bad = createTileStore({ fetchFn: async () => ({ ok: true, headers: { get: () => 'text/html' }, blob: async () => '' }), decode: async () => ({}) });
+  bad.want(['y']);
+  await tick();
+  assert.equal(bad.stats.failed, 1);
+});
+
+test('kartta: esimerkkitilan karttatiilet ovat oikean kokoisia PNG-kuvia', async () => {
+  const fetchFn = makeDemoFetch({ scenario: 'rain', nowMs: Date.parse('2026-10-14T10:40:00Z') });
+  const size = async (url) => {
+    const res = await fetchFn(url);
+    assert.equal(res.headers.get('content-type'), 'image/png', url);
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.equal(buf.subarray(1, 4).toString('latin1'), 'PNG');
+    return `${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}`;
+  };
+  assert.equal(await size('https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/12/2329/1186@2x.png'), '512x512');
+  assert.equal(await size('https://b.basemaps.cartocdn.com/dark_only_labels/12/2329/1186.png'), '256x256');
+  assert.equal((await fetchFn('https://c.basemaps.cartocdn.com/rastertiles/voyager_nolabels/x.png')).status, 404);
+});

@@ -2,7 +2,7 @@
 // himmeneminen, aikajanan rakenne ja tekstit. Laskenta on puhdasta typed array -koodia, joten se testataan ilman selainta.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmiCovers, radarSource, fmiFrameTimes, probeLatest, wmsTime, frameBox, boxFits, fmiUrl, isImage, kmPerPx, premultiply, unpremultiply, rainField, blockShift, motionVectors, motionField, estimateMotion, nextDisplacement, advect, boxBlur, ncDecay, buildTimeline, nearestStep, stepLabel, OBS_COUNT, FMI_STEP } from '../js/radar.js';
+import { fmiCovers, radarSource, fmiFrameTimes, probeLatest, wmsTime, frameBox, boxFits, fmiUrl, isImage, kmPerPx, premultiply, unpremultiply, rainField, blockShift, motionVectors, motionField, estimateMotion, nextDisplacement, advect, crispen, buildTimeline, nearestStep, stepLabel, OBS_COUNT, FMI_STEP, FMI_COLORS } from '../js/radar.js';
 import { makeView, panView, zoomView } from '../js/geomap.js';
 
 const MIN = 60000;
@@ -195,24 +195,75 @@ test('ennuste: tasainen liike siirtää sadealueen oikean matkan, ja askeleet ke
   assert.equal(far[(24 * w + 2) * 4 + 3], 0);
 });
 
-test('ennuste: kaukaisempi ennuste himmenee ja pehmenee; summennus säilyttää sateen määrän', () => {
-  const a = ncDecay(5);
-  const b = ncDecay(60);
-  const c = ncDecay(120);
-  assert.ok(a.fade > b.fade && b.fade > c.fade && c.fade > 0.5 && c.fade < 0.9, `${a.fade} ${b.fade} ${c.fade}`);
-  assert.ok(a.blur <= b.blur && b.blur <= c.blur && c.blur >= 2 && c.blur <= 6);
-  assert.ok(ncDecay(120, 1).blur >= ncDecay(120, 4).blur, 'tarkemmassa kuvassa enemmän kuvapisteitä samaan matkaan');
+test('ennuste: ei himmennystä — siirto säilyttää sateen määrän ja peittävyyden', () => {
   const w = 40;
   const h = 40;
-  const buf = premultiply(blobImage(w, h, 20, 20));
-  const before = centroid(buf, w);
-  const peak = buf[(20 * w + 20) * 4 + 3];
-  boxBlur(buf, w, h, 3);
-  const after = centroid(buf, w);
-  assert.ok(Math.abs(after[2] - before[2]) / before[2] < 0.01, 'summennus muutti määrää');
-  assert.ok(buf[(20 * w + 20) * 4 + 3] < peak, 'huippu ei pehmentynyt');
-  const faded = advect(premultiply(blobImage(w, h, 20, 20)), w, h, { dx: new Float32Array(100), dy: new Float32Array(100) }, 10, 10, 4, 0.5);
-  assert.ok(Math.abs(centroid(faded, w)[2] - before[2] * 0.5) / before[2] < 0.01);
+  const src = premultiply(blobImage(w, h, 20, 20));
+  const before = centroid(src, w);
+  const moved = advect(src, w, h, { dx: new Float32Array(100).fill(1), dy: new Float32Array(100) }, 10, 10, 4);
+  const after = centroid(moved, w);
+  assert.ok(Math.abs(after[2] - before[2]) / before[2] < 1e-6, 'siirto muutti sateen määrää');
+  assert.ok(Math.abs(after[0] - before[0] - 4) < 1e-6);
+  // Solun koko voi olla eri vaaka- ja pystysuunnassa (liike lasketaan pienemmästä kuvasta kuin siirretään)
+  const xy = advect(src, w, h, { dx: new Float32Array(100).fill(1), dy: new Float32Array(100).fill(1) }, 10, 10, [4, 2]);
+  const c = centroid(xy, w);
+  assert.ok(Math.abs(c[0] - before[0] - 4) < 1e-6 && Math.abs(c[1] - before[1] - 2) < 1e-6, `${c}`);
+});
+
+/** Ilmatieteen laitoksen värisiä renkaita (peittävät), keskellä rankin sade. */
+function fmiBlob(w, h, cx, cy) {
+  const pal = FMI_COLORS.map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const r = Math.hypot(x - cx, (y - cy) * 1.4);
+    const k = Math.floor(pal.length - r / 2.2);
+    if (k < 0) continue;
+    const i = (y * w + x) * 4;
+    rgba.set([...pal[Math.min(pal.length - 1, k)], 255], i);
+  }
+  return { rgba, pal: new Set(pal.map((c) => c.join())) };
+}
+
+test('ennuste: Ilmatieteen laitoksen värinen sadealue pysyy peittävänä ja täsmälleen selitteen värisenä koko 2 tunnin ennusteen', () => {
+  const w = 96;
+  const h = 80;
+  const cell = 4;
+  const gw = w / cell;
+  const gh = h / cell;
+  const { rgba, pal } = fmiBlob(w, h, 30, 40);
+  const src = premultiply(rgba);
+  // Kaareva, murtolukuinen liike: kuvapisteet osuvat lähtökuvan pisteiden väliin
+  const u = new Float32Array(gw * gh);
+  const v = new Float32Array(gw * gh);
+  for (let k = 0; k < gw * gh; k++) {
+    u[k] = 0.137 + 0.01 * (k % gw) / gw;
+    v[k] = -0.053 + 0.02 * Math.floor(k / gw) / gh;
+  }
+  let d = null;
+  const buf = new Float32Array(src.length);
+  for (let lead = 5; lead <= 120; lead += 5) {
+    d = nextDisplacement(d, u, v, gw, gh, 5);
+    advect(src, w, h, d, gw, gh, cell, buf);
+    const { data, cover } = crispen(buf);
+    let wet = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      assert.equal(data[i + 3], 255, `+${lead} min: läpikuultava kuvapiste`);
+      assert.ok(pal.has(`${data[i]},${data[i + 1]},${data[i + 2]}`), `+${lead} min: uusi väri ${data.slice(i, i + 3)}`);
+      wet++;
+    }
+    assert.ok(wet > 300 && cover > 0.04, `+${lead} min: sade katosi (${wet})`);
+  }
+});
+
+test('ennuste: terävöitys poistaa reunojen haamut ja tekee muusta täysin peittävää omalla värillään', () => {
+  // Oikean FMI-kuvan reunaväri (peittävyys 166/255) ja heikko haamu (20/255)
+  const rgba = new Uint8ClampedArray([142, 224, 229, 166, 60, 140, 255, 20, 64, 152, 87, 255, 0, 0, 0, 0]);
+  const { data, cover } = crispen(premultiply(rgba));
+  assert.deepEqual([...data.slice(0, 4)], [142, 224, 229, 255]);
+  assert.deepEqual([...data.slice(4, 8)], [0, 0, 0, 0]);
+  assert.deepEqual([...data.slice(8, 12)], [64, 152, 87, 255]);
+  assert.equal(cover, 0.5);
 });
 
 test('ennuste: esikerrottu väri palautuu ennalleen ja läpinäkyvä pysyy läpinäkyvänä', () => {
@@ -291,4 +342,15 @@ test('nodata-peite (#CCCCCC, peittävyys 0,2) poistetaan ennen ennustelaskentaa,
   const grey = new Uint8ClampedArray(Array.from({ length: 16 }, () => [204, 204, 204, 51]).flat());
   stripNoData(grey);
   assert.ok(rainField(grey, 4, 4, 2).f.every((v) => v === 0));
+});
+
+test('tutka: katutasolle zoomatessa kuvaa venytetään (ei alle 250 m:n kuvapisteitä) eikä pieni siirto hae uusia kuvia', () => {
+  const v = makeView({ lon: 22.27, lat: 60.45, km: 0.5, w: 412, h: 915 });
+  const b = frameBox(v);
+  assert.ok(kmPerPx(b, b.w) >= 0.2, `${kmPerPx(b, b.w)} km/px`);
+  assert.ok(Math.max(b.w, b.h) >= 384 && Math.max(b.w, b.h) <= 768, `${b.w}x${b.h}`);
+  assert.ok(boxFits(b, v));
+  assert.ok(boxFits(b, panView(v, 2000, 1500)), 'siirto muutaman korttelin päähän haki uudet kuvat');
+  assert.ok(boxFits(b, zoomView(v, 1 / 3)), 'pieni loitonnus haki uudet kuvat');
+  assert.ok(!boxFits(b, zoomView(v, 1 / 600)), 'kaukaa katsottuna kuva-alue ei riitä');
 });

@@ -110,9 +110,26 @@ def tile_route(route):
     tile_log.append(route.request.url)
     route.fulfill(status=200, headers={'content-type': 'image/png', 'access-control-allow-origin': '*'}, body=TILE_BYTES)
 
+# Karttatiilet (CARTO): esimerkkitilan keksityt kuvat (tools/mock.mjs). Kuvio toistuu 4 tiilen välein ja on sama kaikilla
+# tasoilla, jotta node-kutsuja on vähän (enintään 16 tyyliä kohti).
+CARTO_RX = re.compile(r'https://[a-z0-9.-]*cartocdn\.com/')
+CARTO_URL = re.compile(r'^https://([a-d])\.basemaps\.cartocdn\.com/(rastertiles/voyager_nolabels|rastertiles/voyager_only_labels|dark_nolabels|dark_only_labels)/(\d+)/(\d+)/(\d+)(@2x)?\.png$')
+carto_log = []
+
+def carto_route(route):
+    url = route.request.url
+    carto_log.append(url)
+    m = CARTO_URL.match(url)
+    if not m:
+        return route.fulfill(status=404, headers=CORS, body='ei tiiltä')
+    canon = f'https://a.basemaps.cartocdn.com/{m[2]}/10/{int(m[4]) % 4}/{int(m[5]) % 4}{m[6] or ""}.png'
+    d = mock_data(canon)
+    route.fulfill(status=200, headers={'content-type': 'image/png', 'access-control-allow-origin': '*', 'cache-control': 'max-age=60'}, body=base64.b64decode(d['b64']))
+
 def install(ctx):
     ctx.route(DATA_RX, data_route)
     ctx.route(TILE_RX, tile_route)
+    ctx.route(CARTO_RX, carto_route)
     ctx.route(re.compile(r'https://generativelanguage\.googleapis\.com/'), gemini_route)
     ctx.route(re.compile(r'https://(nominatim\.openstreetmap\.org|aistudio\.google\.com)/'), other_route)
 
@@ -316,6 +333,7 @@ with sync_playwright() as pw:
     def t_map():
         goto_page(page, 0)
         tile_log.clear()
+        carto_log.clear()
         n0 = len(net_log)
         page.click('.map-btn')
         expect(page.locator('#mapView')).to_be_visible()
@@ -325,6 +343,7 @@ with sync_playwright() as pw:
         assert fmi and all(FMI_RX.match(u) for u in fmi), fmi[:2]
         assert len(set(fmi)) == 25 and d['fmiReq'] == 25, f'tutkakuvia {len(set(fmi))} / {d["fmiReq"]}'
         assert not tile_log, 'Suomessa ei pidä hakea RainViewerin tiiliä'
+        assert carto_log and all(CARTO_URL.match(u) for u in carto_log), carto_log[:3]
         assert d['src'] == 'fmi' and d['map'] == 'nordic', d
         # Yksi aikajana: havainnot 2 h (5 min), tutkaennuste 2 h (5 min) ja malliennuste 48 h asti
         assert d['segs'][:2] == ['obs:25', 'nowcast:24'] and d['segs'][2].startswith('model:'), d['segs']
@@ -409,6 +428,9 @@ with sync_playwright() as pw:
             info = page14.evaluate("(() => { const t = document.querySelector('.mv-time'); const p = document.querySelector('.mv-panel').getBoundingClientRect(); const l = [...document.querySelectorAll('.mv-segl .sl')].map((e) => e.getBoundingClientRect()); return { sw: document.documentElement.scrollWidth, iw: innerWidth, cut: t.scrollWidth > t.clientWidth, right: p.right, labels: l.length === 3 && l.every((r) => r.right <= p.right && r.width > 0) }; })()")
             assert info['sw'] <= info['iw'] and info['right'] <= 360 and not info['cut'] and info['labels'], (i, info)
         expect(page14.locator('.mv-time')).to_have_text('pe klo 20 · malliennuste')
+        lay = page14.evaluate("(() => { const z = document.querySelector('.mv-zoom').getBoundingClientRect(); const p = document.querySelector('.mv-panel').getBoundingClientRect(); const t = document.querySelector('.mv-top').getBoundingClientRect(); return { zt: z.top, zb: z.bottom, zr: z.right, pt: p.top, tb: t.bottom, sw: document.documentElement.scrollWidth, iw: innerWidth }; })()")
+        assert lay['zb'] <= lay['pt'] - 4 and lay['zt'] >= lay['tb'] and lay['zr'] <= 360 and lay['sw'] <= lay['iw'], lay
+        expect(page14.locator('[data-mv="locate"]')).to_have_attribute('aria-label', 'Näytä sijaintini')
         page14.keyboard.press('Escape')
         expect(page14.locator('#mapView')).to_be_hidden()
         real = [e for e in page14.errors if 'Failed to load resource' not in e]
@@ -437,6 +459,157 @@ with sync_playwright() as pw:
         expect(page15.locator('#mapView')).to_be_hidden()
     check('kartta: jos Ilmatieteen laitoksen tutka ei vastaa, käytetään RainViewerin kuvia (10 min) ja ennuste lasketaan niistä', t_map_fallback)
     ctx15.close()
+
+    # ---- Karttatiilet, paikannimet sään päällä, tarkka tutkaennuste ja oma GPS-sijainti ----
+    FMI_HEX = ['6CEBF3', '58C797', '409857', 'F1F35A', 'DFC40A', 'EB951A', 'E85616', 'CE0202', '830A46', 'FA51A5']
+    FMI_RGB = {','.join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4)) for h in FMI_HEX}
+    TILE_KEY = re.compile(r'/(\d+)/(\d+)/(\d+)(?:@2x)?\.png$')
+    AXE_JS = os.environ.get('AXE_JS')  # valinnainen: axe-core (axe.min.js) saavutettavuustarkistukseen
+
+    def wait_tiles(pg, zmin=0):
+        pg.wait_for_function("(z) => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.lblShown && d.z >= z; }", arg=zmin, timeout=20000)
+
+    ctx16, page16 = new_page(browser, geo=True)
+    def t_map_tiles():
+        page16.goto(BASE)
+        ready(page16)
+        carto_log.clear()
+        page16.click('.map-btn')
+        page16.wait_for_function(RADAR_READY, timeout=20000)
+        wait_tiles(page16)
+        d = page16.evaluate(MAP_DEBUG)
+        vis = set(d['tiles'])
+        urls = list(carto_log)
+        # Vain CARTOn palvelimilta, vain näkyvät tiilet (pohja + nimet), teeman mukainen tyyli
+        assert urls and all(CARTO_URL.match(u) for u in urls), urls[:3]
+        assert all('/'.join(TILE_KEY.search(u).groups()) in vis for u in urls), (sorted(vis)[:4], urls[:4])
+        assert len(set(urls)) == len(urls) <= 2 * len(vis), f'{len(urls)} hakua, {len(vis)} näkyvää tiiltä'
+        styles = {CARTO_URL.match(u)[2] for u in urls}
+        night = not page16.evaluate("document.body.classList.contains('light')")  # testiaika klo 20.04: tumma teema
+        assert styles == ({'dark_nolabels', 'dark_only_labels'} if night else {'rastertiles/voyager_nolabels', 'rastertiles/voyager_only_labels'}), styles
+        print(f'        (avaus: {len(urls)} tiilihakua, {len(vis)} näkyvää tiiltä, taso {d["z"]})')
+        # Kerrokset: pohja, sää, paikannimet, merkit; nimikankaalla on jotain, omia kaupunkinimiä ei piirretä päällekkäin
+        order = page16.evaluate("[...document.querySelectorAll('.mv-stage > *')].map((e) => e.className)")
+        assert order == ['mv-base', 'mv-wx', 'mv-lbl', 'mv-marks'], order
+        ink = page16.evaluate("(() => { const c = document.querySelector('.mv-lbl'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; })()")
+        assert ink > 200, f'nimikerros on tyhjä ({ink})'
+        assert page16.locator('.mv-marks .mv-label:not(.mv-here)').count() == 0, 'omat kaupunkinimet karttatiilien nimien päällä'
+        expect(page16.locator('.mv-marks .mv-here')).to_have_text('Turku')
+        attr = page16.locator('.mv-attr').inner_text().replace('\xa0', ' ')
+        assert '© OpenStreetMap-tekijät © CARTO' in attr and 'Ilmatieteen laitos' in attr, attr
+        # Tutkaennuste: peittävät kuvapisteet ja vain Ilmatieteen laitoksen selitteen värit
+        for i in (0, 9, 23):
+            px = page16.evaluate("(i) => window.__saaaly.map.ncPixels(i)", i)
+            assert px and px['opaque'] > 100 and px['partial'] == 0, (i, {k: px[k] for k in ('w', 'h', 'opaque', 'partial')})
+            bad = set(px['colors']) - FMI_RGB
+            assert not bad, (i, sorted(bad)[:5])
+        # GPS-lupa on annettu: sininen piste näkyy, eikä sitä ole keskitetty itsestään
+        page16.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.gps && d.gpsWatch; }", timeout=10000)
+        expect(page16.locator('.mv-gps')).to_be_visible()
+        g = page16.evaluate(MAP_DEBUG)['gps']
+        assert abs(g['lat'] - TURKU[0]) < 1e-6 and abs(g['lon'] - TURKU[1]) < 1e-6, g
+        # Siirto: haetaan vain uudet näkyvät tiilet
+        n0 = len(carto_log)
+        box = page16.locator('.mv-stage').bounding_box()
+        page16.mouse.move(box['width'] / 2, box['height'] / 2)
+        page16.mouse.down()
+        for k in range(1, 9):
+            page16.mouse.move(box['width'] / 2 - 18 * k, box['height'] / 2 - 6 * k)
+            page16.wait_for_timeout(16)
+        page16.mouse.up()
+        wait_tiles(page16)
+        d2 = page16.evaluate(MAP_DEBUG)
+        pan = carto_log[n0:]
+        assert pan and len(pan) <= 2 * len(d2['tiles']) and all('/'.join(TILE_KEY.search(u).groups()) in set(d2['tiles']) for u in pan), (len(pan), len(d2['tiles']))
+        print(f'        (siirto 144 px: {len(pan)} uutta tiilihakua)')
+        # Syvä zoomaus katutasolle: tiilitaso vähintään 16, tutka venyy ja näkyy edelleen
+        for _ in range(16):
+            page16.click('[data-mv="zoom-in"]')
+        wait_tiles(page16, 16)
+        d3 = page16.evaluate(MAP_DEBUG)
+        assert d3['km'] <= 0.6 and d3['z'] >= 16 and d3['ready'], {k: d3[k] for k in ('km', 'z', 'ready')}
+        assert any(TILE_KEY.search(u)[1] == str(d3['z']) for u in carto_log), 'katutason tiiliä ei haettu'
+        # Keskitä: GPS-sijaintiin, kun se on tiedossa
+        page16.click('[data-mv="recenter"]')
+        c = page16.evaluate("(() => { const s = document.querySelector('.mv-stage'); return window.__saaaly.map.unproject(s.clientWidth / 2, s.clientHeight / 2); })()")
+        assert abs(c[0] - TURKU[1]) < 1e-4 and abs(c[1] - TURKU[0]) < 1e-4, c
+        # Näytä sijaintini lähentää sijaintiin
+        page16.click('[data-mv="locate"]')
+        page16.wait_for_function("() => window.__saaaly.map.debug().km <= 2.01", timeout=5000)
+        expect(page16.locator('.mv-gps')).to_be_visible()
+        if AXE_JS:
+            page16.evaluate(pathlib.Path(AXE_JS).read_text() + '\n;0')  # ei script-tagia: CSP estää sivuun lisätyt skriptit
+            res = page16.evaluate("axe.run(document.querySelector('#mapView'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes.length))")
+            assert not res, res
+        page16.click('[data-mv="close"]')
+        expect(page16.locator('#mapView')).to_be_hidden()
+        assert not page16.evaluate(MAP_DEBUG)['gpsWatch'], 'sijainnin seuranta jatkui kartan sulkemisen jälkeen'
+        real = [e for e in page16.errors if 'Failed to load resource' not in e]
+        assert not real, real[:3]
+    check('kartta: karttatiilet vain näkyvälle alueelle CARTOlta, nimet tutkan päällä, tutkaennuste peittävä ja selitteen värinen, katutaso, GPS-piste ja Keskitä', t_map_tiles)
+
+    def t_map_dark():
+        page16.goto(BASE + '?demo=rain&at=2026-10-14T23:30:00%2B03:00')
+        expect(page16.locator('.temp')).to_be_visible(timeout=15000)
+        assert not page16.evaluate("document.body.classList.contains('light')"), 'yöllä pitäisi olla tumma teema'
+        page16.click('.map-btn')
+        page16.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.lblShown; }", timeout=20000)
+        expect(page16.locator('.mv-attr')).to_contain_text('CARTO')
+        page16.keyboard.press('Escape')
+        expect(page16.locator('#mapView')).to_be_hidden()
+    check('kartta: tummassa teemassa tummat karttatiilet (esimerkkitila tekee tiilet itse)', t_map_dark)
+    ctx16.close()
+
+    # Ilman sijaintilupaa kartan avaaminen ei kysy sijaintia; Näytä sijaintini kysyy (ja kertoo, jos se on estetty)
+    ctx17, page17 = new_page(browser, geo=False)
+    ctx17.add_init_script("(() => { window.__geoCalls = 0; const g = navigator.geolocation; if (!g) return; for (const k of ['watchPosition', 'getCurrentPosition']) { const f = g[k].bind(g); g[k] = (...a) => { window.__geoCalls++; return f(...a); }; } })()")
+    def t_map_nogps():
+        page17.goto(BASE)
+        expect(page17.locator('.temp')).to_be_visible(timeout=15000)
+        calls0 = page17.evaluate("window.__geoCalls")
+        page17.click('.map-btn')
+        page17.wait_for_function(RADAR_READY, timeout=20000)
+        page17.wait_for_timeout(500)
+        d = page17.evaluate(MAP_DEBUG)
+        assert d['gpsCalls'] == 0 and not d['gpsWatch'] and d['gps'] is None, d
+        assert page17.evaluate("window.__geoCalls") == calls0, 'kartan avaaminen kysyi sijaintia'
+        assert page17.locator('.mv-gps').count() == 0
+        page17.click('[data-mv="locate"]')
+        page17.wait_for_function("() => window.__saaaly.map.debug().gpsCalls === 1")
+        assert page17.evaluate("window.__geoCalls") == calls0 + 1
+        expect(page17.locator('.mv-status')).to_contain_text('Sijainnin käyttö on estetty', timeout=5000)
+        page17.keyboard.press('Escape')
+        expect(page17.locator('#mapView')).to_be_hidden()
+    check('kartta: ilman sijaintilupaa avaus ei kysy sijaintia, Näytä sijaintini kysyy ja kertoo eston', t_map_nogps)
+    ctx17.close()
+
+    # Karttatiilet eivät tule: oma pohjakartta jää, ei konsolivirheitä
+    ctx18, page18 = new_page(browser)
+    carto_fail = []
+    ctx18.route(CARTO_RX, lambda r: (carto_fail.append(r.request.url), r.abort('failed')))
+    def t_map_notiles():
+        page18.goto(BASE)
+        ready(page18)
+        page18.click('.map-btn')
+        page18.wait_for_function(RADAR_READY, timeout=20000)
+        page18.wait_for_function("() => window.__saaaly.map.debug().tilesDown", timeout=15000)
+        d = page18.evaluate(MAP_DEBUG)
+        assert d['base'] and d['tileOk'] == 0 and not d['lblShown'], d
+        n = len(carto_fail)
+        assert 6 <= n <= 12, f'{n} epäonnistunutta tiilihakua'
+        assert page18.locator('.mv-marks .mv-label:not(.mv-here)').count() > 0, 'omat kaupunkinimet puuttuvat'
+        expect(page18.locator('.mv-attr')).to_contain_text('Natural Earth')
+        page18.click('[data-mv="zoom-in"]')
+        page18.wait_for_timeout(300)
+        assert len(carto_fail) == n, 'tiiliä haettiin uudelleen, vaikka palvelu ei vastaa'
+        # Pohjakartta on piirretty (maan väri näkyy)
+        filled = page18.evaluate("(() => { const c = document.querySelector('.mv-base'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; return d[3] === 255; })()")
+        assert filled
+        page18.keyboard.press('Escape')
+        real = [e for e in page18.errors if 'Failed to load resource' not in e]
+        assert not real, real[:3]
+    check('kartta: jos karttatiilet eivät tule, oma pohjakartta ja kaupunkinimet jäävät, eikä hakuja toisteta', t_map_notiles)
+    ctx18.close()
 
     def t_day():
         goto_page(page, 2)

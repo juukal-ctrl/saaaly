@@ -1,7 +1,8 @@
 // radar.js: Tutka-välilehden aikajana ilman DOMia. Havainnot tulevat Ilmatieteen laitoksen avoimesta WMS-palvelusta
 // (Suomen tutkayhdistelmä 5 minuutin välein, muualla RainViewer 10 minuutin välein). Kumpikaan ei anna ennustetta, joten
 // tutkaennuste lasketaan itse: sateen liike arvioidaan viimeisistä kuvista lohkovertailulla ja uusinta kuvaa siirretään
-// eteenpäin (semi-Lagrange) niin, että se himmenee ja pehmenee ennusteajan kasvaessa. Sen jälkeen aikajana jatkuu säämallien
+// eteenpäin (semi-Lagrange). Ennustekuva pidetään yhtä terävänä ja täysvärisenä kuin havainto (tutkan omat värit, ei
+// himmennystä); epävarmuus kerrotaan aikajanan tekstissä ("tutkaennuste +45 min"). Sen jälkeen aikajana jatkuu säämallien
 // sade-ennusteena (Open-Meteo, 15 minuutin ja tunnin välein). Raskas laskenta on pieninä puhtaina funktioina typed arrayilla,
 // jotta ne voi testata nodessa ja ajaa paloina kartan ollessa auki.
 
@@ -10,6 +11,8 @@ import { partsIn, localNow, weekday } from './util.js';
 export const FMI_WMS = 'https://openwms.fmi.fi/geoserver/wms';
 export const FMI_LAYER = 'Radar:suomi_dbz_eureffin'; // tutkaheijastuvuus (dBZ), Suomen yhdistelmä
 export const FMI_STEP = 5 * 60000;
+/** Tutkan väriasteikko heikosta rankkaan (WMS-selite, Radar:suomi_dbz_eureffin). */
+export const FMI_COLORS = ['#6CEBF3', '#58C797', '#409857', '#F1F35A', '#DFC40A', '#EB951A', '#E85616', '#CE0202', '#830A46', '#FA51A5'];
 export const OBS_COUNT = 25; // 2 h havaintoja 5 minuutin välein (molemmat päät mukana)
 export const NC_STEP = 5; // tutkaennusteen askel (min)
 export const NC_HORIZON = 120; // tutkaennusteen pituus (min)
@@ -60,19 +63,30 @@ export async function probeLatest(nowMs, load, opts = {}) {
 export const wmsTime = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 /**
- * Tutkakuvan alue näkymälle (maailmakoordinaatit 0..1): näkymä + reunus, kohdistettuna 64 kuvapisteen ruudukkoon ja
- * tarkkuus √2-portain, jotta pienet siirrot käyttävät samoja kuvia (sama osoite = välimuisti). Enintään maxPx kuvapistettä.
+ * Tavoitetarkkuus (maailmayksikköä kuvapistettä kohti): noin näytön tarkkuus, mutta ei tarkempi kuin minKm maassa.
+ * Tutkan oma ruutu on noin 0,5 km, joten katutasolle zoomatessa kuvaa venytetään eikä haeta yhä pienempiä alueita.
  */
-export function frameBox(view, { pad = 0.15, maxPx = 768, density = 0.8 } = {}) {
+function wantRes(view, density, minKm) {
+  return Math.max(1 / (view.scale * density), minKm / (EARTH_KM * Math.cos(clamp(view.lat, -85, 85) * (Math.PI / 180))));
+}
+
+/**
+ * Tutkakuvan alue näkymälle (maailmakoordinaatit 0..1): näkymä + reunus, kohdistettuna 64 kuvapisteen ruudukkoon ja
+ * tarkkuus √2-portain, jotta pienet siirrot käyttävät samoja kuvia (sama osoite = välimuisti). Enintään maxPx kuvapistettä,
+ * vähintään minPx (lähellä zoomattuna alue on näkymää laajempi, joten siirto ei heti vaadi uusia kuvia).
+ */
+export function frameBox(view, { pad = 0.15, maxPx = 768, minPx = 384, density = 0.8, minKm = 0.25 } = {}) {
   const vw = view.w / view.scale;
   const vh = view.h / view.scale;
-  let res = 2 ** (Math.ceil(Math.log2(1 / (view.scale * density)) * 2) / 2);
+  let res = 2 ** (Math.ceil(Math.log2(wantRes(view, density, minKm)) * 2) / 2);
   for (let i = 0; i < 30; i++) {
     const B = 64 * res;
-    const x0 = Math.floor((view.cx - vw * (0.5 + pad)) / B) * B;
-    const x1 = Math.ceil((view.cx + vw * (0.5 + pad)) / B) * B;
-    const y0 = Math.max(0, Math.floor((view.cy - vh * (0.5 + pad)) / B) * B);
-    const y1 = Math.min(1, Math.ceil((view.cy + vh * (0.5 + pad)) / B) * B);
+    const hw = Math.max(vw * (0.5 + pad), (minPx / 2) * res);
+    const hh = Math.max(vh * (0.5 + pad), (minPx / 2) * res);
+    const x0 = Math.floor((view.cx - hw) / B) * B;
+    const x1 = Math.ceil((view.cx + hw) / B) * B;
+    const y0 = Math.max(0, Math.floor((view.cy - hh) / B) * B);
+    const y1 = Math.min(1, Math.ceil((view.cy + hh) / B) * B);
     const w = Math.round((x1 - x0) / res);
     const h = Math.round((y1 - y0) / res);
     if (Math.max(w, h) <= maxPx) return { x0, y0, x1, y1, w, h, res, key: `${x0.toFixed(9)},${y0.toFixed(9)},${w}x${h}` };
@@ -82,11 +96,11 @@ export function frameBox(view, { pad = 0.15, maxPx = 768, density = 0.8 } = {}) 
 }
 
 /** Kelpaako vanha kuva-alue yhä: peittää näkymän ja tarkkuus on lähellä tavoitetta (ei uusia hakuja pienestä zoomista). */
-export function boxFits(box, view, { lo = 0.6, hi = 1.7, density = 0.8 } = {}) {
+export function boxFits(box, view, { lo = 0.6, hi = 1.7, density = 0.8, minKm = 0.25 } = {}) {
   if (!box) return false;
   const vw = view.w / view.scale;
   const vh = view.h / view.scale;
-  const r = box.res * view.scale * density;
+  const r = box.res / wantRes(view, density, minKm);
   const inside = view.cx - vw / 2 >= box.x0 && view.cx + vw / 2 <= box.x1 && Math.max(0, view.cy - vh / 2) >= box.y0 - 1e-12 && Math.min(1, view.cy + vh / 2) <= box.y1 + 1e-12;
   return inside && r >= lo && r <= hi;
 }
@@ -373,71 +387,55 @@ export function nextDisplacement(prev, u, v, w, h, dt) {
 }
 
 /**
- * Siirtää esikerrottua RGBA-kuvaa (w×h) siirtymäkentän (gw×gh solua, solu = cell kuvapistettä) mukaan ja kertoo kaikki
- * kanavat kertoimella fade. Kuvan ulkopuolelta tuleva alue on tyhjä (sitä ei tiedetä).
+ * Siirtää esikerrottua RGBA-kuvaa (w×h) siirtymäkentän (gw×gh solua, solu = cell kuvapistettä tai [vaaka, pysty], saa olla
+ * murtoluku) mukaan.
+ * Jokainen kuvapiste otetaan lähimmästä lähtökuvan pisteestä: värit pysyvät tutkan väriasteikon väreinä eivätkä sekoitu
+ * (bilineaarinen sekoitus teki reunoista läpikuultavia ja väreistä haaleita). Kuvan ulkopuolelta tuleva alue on tyhjä
+ * (sitä ei tiedetä).
  */
-export function advect(src, w, h, disp, gw, gh, cell, fade = 1, out = new Float32Array(src.length)) {
+export function advect(src, w, h, disp, gw, gh, cell, out = new Float32Array(src.length)) {
+  const [cx, cy] = Array.isArray(cell) ? cell : [cell, cell]; // solun koko vaaka- ja pystysuunnassa
   for (let y = 0; y < h; y++) {
-    const gy = (y + 0.5) / cell - 0.5;
+    const gy = (y + 0.5) / cy - 0.5;
     for (let x = 0; x < w; x++) {
-      const gx = (x + 0.5) / cell - 0.5;
-      const sx = x - bilerp(disp.dx, gw, gh, gx, gy) * cell;
-      const sy = y - bilerp(disp.dy, gw, gh, gx, gy) * cell;
+      const gx = (x + 0.5) / cx - 0.5;
+      const sx = Math.round(x - bilerp(disp.dx, gw, gh, gx, gy) * cx);
+      const sy = Math.round(y - bilerp(disp.dy, gw, gh, gx, gy) * cy);
       const o = (y * w + x) * 4;
-      const x0 = Math.floor(sx);
-      const y0 = Math.floor(sy);
-      if (x0 < -1 || y0 < -1 || x0 >= w || y0 >= h) {
+      if (sx < 0 || sy < 0 || sx >= w || sy >= h) {
         out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
         continue;
       }
-      const tx = sx - x0;
-      const ty = sy - y0;
-      const w00 = (1 - tx) * (1 - ty);
-      const w10 = tx * (1 - ty);
-      const w01 = (1 - tx) * ty;
-      const w11 = tx * ty;
-      const in0 = y0 >= 0;
-      const in1 = y0 + 1 < h;
-      const l0 = x0 >= 0;
-      const l1 = x0 + 1 < w;
-      for (let c = 0; c < 4; c++) {
-        let s = 0;
-        if (in0 && l0) s += w00 * src[(y0 * w + x0) * 4 + c];
-        if (in0 && l1) s += w10 * src[(y0 * w + x0 + 1) * 4 + c];
-        if (in1 && l0) s += w01 * src[((y0 + 1) * w + x0) * 4 + c];
-        if (in1 && l1) s += w11 * src[((y0 + 1) * w + x0 + 1) * 4 + c];
-        out[o + c] = s * fade;
-      }
+      const i = (sy * w + sx) * 4;
+      out[o] = src[i];
+      out[o + 1] = src[i + 1];
+      out[o + 2] = src[i + 2];
+      out[o + 3] = src[i + 3];
     }
   }
   return out;
 }
 
-/** Laatikkosumennus säteellä r (vaaka ja pysty), kaikki neljä kanavaa. Muuttaa puskuria paikallaan. */
-export function boxBlur(buf, w, h, r) {
-  if (!(r >= 1)) return buf;
-  const tmp = new Float32Array(buf.length);
-  const pass = (from, to, len, count, stride, step) => {
-    for (let line = 0; line < count; line++) {
-      const base = line * stride;
-      for (let c = 0; c < 4; c++) {
-        let acc = 0;
-        for (let i = -r; i <= r; i++) acc += from[base + clamp(i, 0, len - 1) * step + c];
-        for (let i = 0; i < len; i++) {
-          to[base + i * step + c] = acc / (2 * r + 1);
-          acc += from[base + clamp(i + r + 1, 0, len - 1) * step + c] - from[base + clamp(i - r, 0, len - 1) * step + c];
-        }
-      }
+/**
+ * Esikerrottu Float32 RGBA -> tavallinen RGBA terävin reunoin: alle cut peittävät kuvapisteet (reunojen haamut) pois,
+ * muut täysin peittäviksi omalla värillään. Näin ennustekuva näyttää samalta kuin havainto eikä ole läpikuultava.
+ * Palauttaa myös peittävyyden (osuus kuvapisteistä, joissa on sadetta).
+ */
+export function crispen(buf, out = new Uint8ClampedArray(buf.length), cut = 0.3) {
+  let wet = 0;
+  for (let i = 0; i < buf.length; i += 4) {
+    const a = buf[i + 3];
+    if (!(a >= cut)) {
+      out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0;
+      continue;
     }
-  };
-  pass(buf, tmp, w, h, w * 4, 4);
-  pass(tmp, buf, h, w, 4, w * 4);
-  return buf;
-}
-
-/** Ennusteen himmeneminen ja pehmeneminen ennusteajan (min) mukaan: kauempana epävarmempi. */
-export function ncDecay(lead, pxKm = 2.5) {
-  return { fade: Math.exp(-lead / 360), blur: Math.round(clamp((lead / 120) * (8 / Math.max(0.5, pxKm)), 0, 6)) };
+    out[i] = (buf[i] / a) * 255;
+    out[i + 1] = (buf[i + 1] / a) * 255;
+    out[i + 2] = (buf[i + 2] / a) * 255;
+    out[i + 3] = 255;
+    wet++;
+  }
+  return { data: out, cover: wet / Math.max(1, buf.length / 4) };
 }
 
 // ---------- Aikajana ----------

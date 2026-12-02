@@ -78,6 +78,7 @@
   <div class="mv-stage">
     <canvas class="mv-base" aria-hidden="true"></canvas>
     <canvas class="mv-wx" aria-hidden="true"></canvas>
+    <canvas class="mv-lbl" aria-hidden="true"></canvas>
     <div class="mv-marks" aria-hidden="true"></div>
   </div>
   <div class="mv-top">
@@ -87,7 +88,8 @@
   <div class="mv-zoom">
     <button class="mv-btn" type="button" data-mv="zoom-in" aria-label="Lähennä"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
     <button class="mv-btn" type="button" data-mv="zoom-out" aria-label="Loitonna"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
-    <button class="mv-btn" type="button" data-mv="recenter" aria-label="Keskitä sijaintiin"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg></button>
+    <button class="mv-btn mv-locate" type="button" data-mv="locate" aria-label="Näytä sijaintini"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4L4 11.2l6.6 2.2L12.8 20z"/></svg></button>
+    <button class="mv-btn" type="button" data-mv="recenter" aria-label="Keskitä kartta"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg></button>
   </div>
   <div class="mv-panel">
     <p class="mv-status" role="status" aria-live="polite" hidden></p>

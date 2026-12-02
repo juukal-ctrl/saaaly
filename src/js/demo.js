@@ -7,6 +7,7 @@ import { localNow, zonedToUtcMs, clamp } from './util.js';
 import { parseCapFeed, buildMirror } from './warnings.js';
 import { MODELS } from './models.js';
 import { STATIONS, LEADS, SUMMARY_VERSION, HOUR_MS } from './validation.js';
+import { FMI_COLORS } from './radar.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -154,27 +155,10 @@ export async function encodePng(w, h, idx, palette) {
   return out;
 }
 
-// Tutkan väriasteikko esimerkkikuviin (dBZ 5–56, heikosta sinisestä keltaisen kautta punaiseen; sama kuin selitteen lg-rain).
+// Tutkan väriasteikko esimerkkikuviin: Ilmatieteen laitoksen selitteen värit (peittävät), luokat 5 dBZ:n välein 5 dBZ:stä.
 const DBZ0 = 5;
-const DBZ_STEP = 2;
-const RADAR_PALETTE = (() => {
-  const stops = [[5, [166, 220, 255, 190]], [20, [60, 141, 255, 215]], [32, [30, 63, 208, 230]], [40, [255, 230, 0, 235]], [47, [255, 138, 0, 240]], [54, [232, 0, 28, 245]]];
-  const out = [[0, 0, 0, 0]];
-  for (let z = DBZ0; z <= 56; z += DBZ_STEP) {
-    let c = stops[stops.length - 1][1];
-    for (let i = 1; i < stops.length; i++) {
-      if (z <= stops[i][0]) {
-        const [z0, c0] = stops[i - 1];
-        const [z1, c1] = stops[i];
-        const k = (z - z0) / (z1 - z0);
-        c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
-        break;
-      }
-    }
-    out.push(c);
-  }
-  return out;
-})();
+const DBZ_STEP = 5;
+const RADAR_PALETTE = [[0, 0, 0, 0], ...FMI_COLORS.map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).concat(255))];
 
 /**
  * Esimerkkitilan tutkakuva WMS-pyynnön alueelle (EPSG:3857-metrit) ja ajalle: sama liikkuva sadekenttä kuin muualla
@@ -210,6 +194,59 @@ export async function syntheticRadarPng({ bbox, w, h, tMs, scenario = 'mixed', a
     }
   }
   return encodePng(w, h, idx, RADAR_PALETTE);
+}
+
+// ---------- Karttatiilet ilman verkkoa (esimerkkitila ja testit) ----------
+
+const TILE_STYLES = {
+  light: { land: [242, 239, 233, 255], water: [196, 220, 232, 255], road: [255, 255, 255, 255], major: [250, 213, 160, 255], park: [214, 232, 200, 255], text: [92, 92, 104, 255], halo: [255, 255, 255, 235] },
+  dark: { land: [38, 38, 42, 255], water: [20, 22, 28, 255], road: [62, 62, 68, 255], major: [86, 86, 92, 255], park: [34, 44, 38, 255], text: [200, 200, 206, 255], halo: [20, 20, 24, 220] },
+};
+
+/**
+ * Keksitty karttatiili CARTOn osoitteelle (…/{z}/{x}/{y}[@2x].png): pohja (maa, järviä, puistoja ja tieverkko, joka
+ * tihenee lähennettäessä) tai pelkät nimet (läpinäkyvä, muutama "nimi" palkkeina). Sama tiili saa aina saman kuvan.
+ */
+export async function syntheticTilePng({ z, x, y, size = 256, dark = false, labels = false }) {
+  const c = TILE_STYLES[dark ? 'dark' : 'light'];
+  const n = 2 ** z;
+  const idx = new Uint8Array(size * size);
+  if (labels) {
+    const r = rng(((z * 73856093) ^ (x * 19349663) ^ (y * 83492791)) >>> 0);
+    const k = size / 256;
+    for (let m = 0; m < 3; m++) {
+      const lx = Math.floor((16 + r() * 150) * k);
+      const ly = Math.floor((24 + r() * 200) * k);
+      const lw = Math.floor((36 + r() * 50) * k);
+      const lh = Math.max(3, Math.floor(7 * k));
+      for (let yy = ly - 2; yy < ly + lh + 2; yy++) for (let xx = lx - 2; xx < lx + lw + 2; xx++) {
+        if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+        const inner = xx >= lx && xx < lx + lw && yy >= ly && yy < ly + lh;
+        idx[yy * size + xx] = inner ? 2 : Math.max(idx[yy * size + xx], 1);
+      }
+    }
+    return encodePng(size, size, idx, [[0, 0, 0, 0], c.halo, c.text]);
+  }
+  const g = 3 * 2 ** Math.min(z, 15); // teitä kolme tiiltä kohti, tasolta 15 eteenpäin tiet vain levenevät
+  const pxPer = (size * n) / g; // kuvapisteitä teiden välillä
+  const wide = Math.max(1, size / 256) * 1.2;
+  for (let py = 0; py < size; py++) {
+    const wy = (y + (py + 0.5) / size) / n;
+    const gy = wy * g;
+    const ey = Math.abs(gy - Math.round(gy)) * pxPer;
+    const bigY = Math.round(gy) % 4 === 0;
+    for (let px = 0; px < size; px++) {
+      const wx = (x + (px + 0.5) / size) / n;
+      const gx = wx * g;
+      const ex = Math.abs(gx - Math.round(gx)) * pxPer;
+      const lake = Math.sin(wx * 700) * Math.cos(wy * 560) + 0.6 * Math.sin((wx + wy) * 1500);
+      const park = Math.sin(wx * 2900 + 1) * Math.sin(wy * 2300 + 2);
+      let v = lake > 1.25 ? 2 : park > 0.85 ? 5 : 1;
+      if (v !== 2 && (ex < wide || ey < wide)) v = (ex < wide && Math.round(gx) % 4 === 0) || (ey < wide && bigY) ? 4 : 3;
+      idx[py * size + px] = v;
+    }
+  }
+  return encodePng(size, size, idx, [[0, 0, 0, 0], c.land, c.water, c.road, c.major, c.park]);
 }
 
 /** Suosikkien nykysää (Open-Meteon current-muoto, monta pistettä = taulukko) samasta esimerkkisäästä kuin ennuste. */
@@ -550,6 +587,12 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       return new Response(await syntheticRadarPng({ bbox, w, h, tMs: t, scenario, anchorMs: now }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'api.rainviewer.com') return json(syntheticRadarMaps(nowMs ?? Date.now()));
+    if (/^[a-d]\.basemaps\.cartocdn\.com$/.test(url.hostname)) {
+      const m = /\/(dark_|rastertiles\/voyager_)(nolabels|only_labels)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/.exec(url.pathname);
+      if (!m) return new Response('ei tiiltä', { status: 404, headers: { 'content-type': 'text/plain' } });
+      const png = await syntheticTilePng({ z: +m[3], x: +m[4], y: +m[5], size: m[6] ? 512 : 256, dark: m[1] === 'dark_', labels: m[2] === 'only_labels' });
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    }
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
     if (url.hostname === 'api.open-meteo.com') {
       const id = url.searchParams.get('models');
