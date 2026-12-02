@@ -4879,6 +4879,25 @@ body.map-open {
   animation: mvPulse 2.4s ease-out infinite;
 }
 
+/* Oma GPS-sijainti: sininen piste ja tarkkuusympyrä (eri asia kuin valittu paikka, joka voi olla toinen kaupunki) */
+.mv-gps {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #1a73e8;
+  box-shadow: 0 0 0 3px #fff, 0 2px 8px rgba(0, 30, 80, 0.45);
+}
+
+.mv-acc {
+  position: absolute;
+  border: 1.5px solid rgba(26, 115, 232, 0.55);
+  border-radius: 50%;
+  background: rgba(26, 115, 232, 0.14);
+  transform: translate(-50%, -50%);
+}
+
 @keyframes mvPulse {
   from {
     transform: scale(0.4);
@@ -4937,6 +4956,10 @@ body.light .mv-btn {
   stroke-linecap: round;
 }
 
+.mv-locate svg {
+  stroke-linejoin: round;
+}
+
 .mv-zoom {
   position: absolute;
   top: 50%;
@@ -4968,6 +4991,14 @@ body.light .mv-btn {
 
 body.light .mv-panel {
   background: rgba(255, 255, 255, 0.78);
+}
+
+/* Tutka piirretään täysin peittävänä (kirkas keltainen tai punainen): tummassa teemassa paneeli ja painikkeet saavat
+   tumman, lähes peittävän taustan, jotta vaalea teksti erottuu sateen päältäkin. */
+body:not(.light) .mv-panel,
+body:not(.light) .mv-btn,
+body:not(.light) .mv-tabs {
+  background: rgba(18, 23, 51, 0.88);
 }
 
 .mv-status {

@@ -9,7 +9,7 @@
 // Kartta liikkuu sormella, zoomautuu nipistämällä, kaksoisnapautuksella ja painikkeilla. Esimerkkitilassa sää on keksittyä.
 
 import { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, baseZoom, baseTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } from './geomap.js';
-import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, stripNoData, rainField, premultiply, crispen, motionVectors, motionField, nextDisplacement, advect, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
+import { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, radarAlpha, stripNoData, rainField, premultiply, crispen, motionVectors, motionField, nextDisplacement, advect, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } from './radar.js';
 import { partsIn, localNow, escapeHtml as esc } from './util.js';
 import { createTileStore } from './basetiles.js';
 
@@ -145,7 +145,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   const dark = () => !document.body.classList.contains('light');
   const place = () => getPlace() || { lat: 60.17, lon: 24.94 };
   const lite = () => (globalThis.navigator?.hardwareConcurrency || 8) <= 4 || (globalThis.navigator?.deviceMemory || 8) <= 2;
-  const store = createTileStore({ fetchFn: (url, opts) => fetchFn(url, opts), onLoad: () => queueTiles(), onFail: () => queueTiles(), keep: lite() ? 56 : 88, now: pnow });
+  const store = createTileStore({ fetchFn: (url, opts) => fetchFn(url, opts), onLoad: () => queueTiles(), onFail: () => queueTiles(), keep: lite() ? 44 : 64, now: pnow }); // @2x-tiili 512×512 vie dekoodattuna noin 1 Mt; näkyviä tiiliä ei poisteta rajasta riippumatta
 
   // ---------- Piirto ----------
 
@@ -387,7 +387,11 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       const im = stepImage(step);
       hint((step && !im && pendingText(step)) || S.gpsMsg);
       if (!im) return;
-      im.draw(ctx); // täysi peittävyys kuten Ilmatieteen laitoksen kuvissa; paikannimet ovat päällä omana kerroksenaan
+      // Alueellisessa näkymässä täysi peittävyys kuten Ilmatieteen laitoksen kuvissa. Lähelle zoomatessa kadut ja vesistöt näkyvät
+      // sateen läpi, jotta paikan tunnistaa myös sadealueen sisällä (paikannimet ovat joka tapauksessa päällä omana kerroksenaan).
+      ctx.globalAlpha = radarAlpha(S.view.km);
+      im.draw(ctx);
+      ctx.globalAlpha = 1;
       return;
     }
     const d = S.gridData;

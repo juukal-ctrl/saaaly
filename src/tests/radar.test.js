@@ -354,3 +354,11 @@ test('tutka: katutasolle zoomatessa kuvaa venytetään (ei alle 250 m:n kuvapist
   assert.ok(boxFits(b, zoomView(v, 1 / 3)), 'pieni loitonnus haki uudet kuvat');
   assert.ok(!boxFits(b, zoomView(v, 1 / 600)), 'kaukaa katsottuna kuva-alue ei riitä');
 });
+
+test('tutkan peittävyys: alueellisesti täysi, lähelle zoomatessa kadut näkyvät läpi', async () => {
+  const { radarAlpha } = await import('../js/radar.js');
+  assert.equal(radarAlpha(320), 1);
+  assert.equal(radarAlpha(60), 1);
+  assert.equal(radarAlpha(5), 0.75);
+  assert.ok(radarAlpha(30) > 0.75 && radarAlpha(30) < 1);
+});

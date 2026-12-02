@@ -497,3 +497,10 @@ export function stepLabel(step, nowMs, tz, { newest = false } = {}) {
   if (b.date === a.date) return `klo ${p.h}${hm} · malliennuste`;
   return `${weekday(b.date)} klo ${String(p.h).padStart(2, '0')}${hm} · malliennuste`;
 }
+
+/** Tutkakerroksen peittävyys näkymän leveyden (km) mukaan: yli 60 km täysi, alle 15 km 0,75 (kadut näkyvät läpi), välillä liukuen. */
+export function radarAlpha(km) {
+  if (!(km < 60)) return 1;
+  if (km <= 15) return 0.75;
+  return 0.75 + ((km - 15) / 45) * 0.25;
+}

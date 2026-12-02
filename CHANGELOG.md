@@ -1,5 +1,12 @@
 # Muutosloki
 
+## 1.4.0 – Tarkka kartta, selkeä tutkaennuste ja oma sijainti
+
+- **Selkeä tutkaennuste.** Ennustekuvat eivät enää haalistu läpinäkyviksi eivätkä sumene: ne näyttävät samoilta kuin havaitut tutkakuvat, Ilmatieteen laitoksen väreillä ja terävin reunoin. Ennusteen epävarmuuden kertoo aikajanan merkintä ("tutkaennuste +45 min").
+- **Tarkka karttapohja.** Kartalla näkyvät nyt tiet, taajamat ja paikannimet (OpenStreetMap-aineisto, CARTO): päivällä vaalea, yöllä tumma. Paikannimet ovat sadetutkan päällä, joten ne näkyvät sateessakin. Kartan voi zoomata katutasolle. Lähelle zoomatessa kadut näkyvät sateen läpi; alueellisessa näkymässä tutka on täysin peittävä. Jos karttapalvelu ei vastaa, käytetään sovelluksen mukana tulevaa pohjaa kuten ennenkin.
+- **Oma sijainti kartalla.** Puhelimen GPS-sijainti näkyy sinisenä pisteenä tarkkuusympyrän kanssa, jos sijainti on jo sallittu tai käytät omaa sijaintia. Uusi **Näytä sijaintini** -painike kysyy luvan ja keskittää kartan sinuun. Pelkkä kartan avaaminen ei kysy lupaa. Sijaintia ei lähetetä minnekään, ja seuranta pysähtyy, kun kartta suljetaan.
+- Tummassa teemassa kartan paneeli ja painikkeet ovat nyt lähes peittäviä, jotta teksti erottuu kirkkaan tutkan päällä.
+
 ## 1.3.0 – Uusi logo, joka seuraa aurinkoa
 
 - **Uusi merkki:** hehkuva aurinkopallo ja sen edessä punottu kromirata, sama aihe kuin kotisivun tuntiradassa, pastellitaivaalla. Korvaa vanhan tummansinisen kuvakkeen, joka oli edellisestä värimaailmasta.
