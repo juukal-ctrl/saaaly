@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.4.2 – Pilviennuste ei kuluta sääpalvelun kutsurajaa loppuun
+
+- **Korjaus:** kartan Pilvet-välilehti saattoi näyttää "Ennuste ei vastannut juuri nyt". Open-Meteon ilmainen rajapinta laskee jokaisen kartan ruudukon pisteen omaksi kutsukseen (raja 600 minuutissa). Versiosta 1.2.0 alkaen kartan avaus teki kaksi 250 pisteen hakua, ja jokainen siirto tai zoomaus saattoi tehdä uuden, joten raja täyttyi nopeasti.
+- Nyt ruudukko haetaan yhdellä haulla (kaikki 48 tuntia ja 15 minuutin sade), enintään 200 pisteellä, ja pienet kartan siirrot eivät käynnistä uutta hakua. Kartan avaus kuluttaa 200 kutsua aiemman 500:n sijaan.
+- Jos raja silti täyttyy, kartta kertoo syyn ("Sääpalvelun kutsuraja täyttyi hetkeksi") eikä yritä uudelleen ennen kuin minuutti on kulunut; sitten se hakee itse.
+
 ## 1.4.1 – Karttapohja OpenStreetMapista, selkeä malliennuste
 
 - **Korjaus: karttapohja.** Version 1.4.0 karttatiilet (CARTO) näyttivät puhelimessa vain tekstiä "API KEY REQUIRED", koska palvelu vaatii nykyään avaimen. Karttapohja tulee nyt suoraan OpenStreetMapista: tiet, taajamat ja kadut näkyvät, yöllä kartta on tummennettu sovelluksen väreihin. Kaupunkien nimet piirretään sateen päälle.

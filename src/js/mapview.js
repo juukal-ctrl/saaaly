@@ -457,6 +457,7 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
   function pendingText(step) {
     if (step.kind === 'nowcast') return S.nc.state === 'run' || S.nc.state === 'wait' ? 'Lasketaan tutkaennustetta…' : '';
     if (step.kind === 'model') {
+      if (Date.now() < gridBlockedUntil) return RATE_MSG;
       if (S.gridData && step.t > S.gridData.times[S.gridData.times.length - 1]) {
         if (S.gridMore === 'failed') return 'Ennuste ei vastannut juuri nyt.';
         loadGridMore();
@@ -898,7 +899,15 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
 
   // ---------- Säämallien ruudukko (Pilvet ja Tutkan malliennuste) ----------
 
+  let gridRetry = 0;
+  let gridBlockedUntil = 0; // kutsuraja täynnä (429): ei uusia hakuja ennen tätä (ms, Date.now)
+  const RATE_MSG = 'Sääpalvelun kutsuraja täyttyi hetkeksi. Yritetään uudelleen minuutin kuluttua.';
   async function loadGrid(force = false) {
+    if (Date.now() < gridBlockedUntil) {
+      if (S.tab === 'cloud') status(RATE_MSG, false);
+      return; // uudelleenyritys on jo ajastettu
+    }
+    clearTimeout(gridRetry);
     const seq = ++S.gseq;
     const now = nowMs();
     if (!force && S.gridData && now - S.gridAt < GRID_TTL && gridCovers(S.grid, S.view)) {
@@ -908,8 +917,9 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
     const grid = makeGrid(S.view);
     if (S.tab === 'cloud') status('Haetaan ennustetta…');
     try {
-      const res = await withTimeout(fetchFn, gridUrl(grid, CLOUD_HOURS, { m15: M15_STEPS }), 15000);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Yksi haku kaikille tunneille (48 h) ja 15 minuutin sateelle: erillinen jatkohaku kuluttaisi kutsurajaa toiseen kertaan
+      const res = await withTimeout(fetchFn, gridUrl(grid, MODEL_HOURS + 1, { m15: M15_STEPS }), 15000);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const data = parseGrid(await res.json(), grid);
       if (seq !== S.gseq) return;
       S.grid = grid;
@@ -919,7 +929,14 @@ export function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki',
       onSource('cloudmap', true, `${grid.rows * grid.cols} pistettä${data.m15 ? ', 15 min' : ''}`);
     } catch (err) {
       onSource('cloudmap', false, err);
-      if (seq === S.gseq && S.tab === 'cloud') status('Ennuste ei vastannut juuri nyt.', true);
+      if (seq !== S.gseq) return;
+      if (err?.status === 429) {
+        // Kutsuraja täynnä (minuuttiraja): kerrotaan syy ja yritetään itse uudelleen minuutin kuluttua
+        if (S.tab === 'cloud') status(RATE_MSG, false);
+        gridBlockedUntil = Date.now() + 65000;
+        clearTimeout(gridRetry);
+        gridRetry = setTimeout(() => S.open && loadGrid(true), 65500);
+      } else if (S.tab === 'cloud') status('Ennuste ei vastannut juuri nyt.', true);
       return;
     }
     if (S.tab === 'cloud') {

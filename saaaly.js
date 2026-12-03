@@ -11421,7 +11421,10 @@ function placeLabels(view, cities, { max = 14, skip = null, skipW = 0, avoid = [
 // ---------- Ennusteruudukko (Open-Meteo) ----------
 
 /** Säännöllinen lat/lon-ruudukko näkymän ympärille: väli noin stepKm, enintään maxPts pistettä. */
-function makeGrid(view, { stepKm = Math.max(12, Math.min(60, view.km / 12)), maxPts = 250, margin = 0.08 } = {}) {
+// Open-Meteo laskee jokaisen pisteen omaksi kutsukseen (ilmainen raja 600 kutsua minuutissa ja 10 000 päivässä samasta osoitteesta),
+// joten ruudukko pidetään pienenä: 200 pistettä riittää (avaus ja pari zoomausta minuutissa mahtuu rajaan; ylitys yritetään uudelleen minuutin kuluttua), koska mallien oma tarkkuus on 10–25 km ja kenttä interpoloidaan.
+// Reunus (12 %, vähintään ¾ ruutua) estää uuden haun pienissä siirroissa.
+function makeGrid(view, { stepKm = Math.max(12, Math.min(60, view.km / 12)), maxPts = 200, margin = 0.12 } = {}) {
   const b = viewBounds(view);
   const latMid = (b.s + b.n) / 2;
   let dLat = stepKm / 111.2;
@@ -12226,6 +12229,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
   function pendingText(step) {
     if (step.kind === 'nowcast') return S.nc.state === 'run' || S.nc.state === 'wait' ? 'Lasketaan tutkaennustetta…' : '';
     if (step.kind === 'model') {
+      if (Date.now() < gridBlockedUntil) return RATE_MSG;
       if (S.gridData && step.t > S.gridData.times[S.gridData.times.length - 1]) {
         if (S.gridMore === 'failed') return 'Ennuste ei vastannut juuri nyt.';
         loadGridMore();
@@ -12667,7 +12671,15 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
 
   // ---------- Säämallien ruudukko (Pilvet ja Tutkan malliennuste) ----------
 
+  let gridRetry = 0;
+  let gridBlockedUntil = 0; // kutsuraja täynnä (429): ei uusia hakuja ennen tätä (ms, Date.now)
+  const RATE_MSG = 'Sääpalvelun kutsuraja täyttyi hetkeksi. Yritetään uudelleen minuutin kuluttua.';
   async function loadGrid(force = false) {
+    if (Date.now() < gridBlockedUntil) {
+      if (S.tab === 'cloud') status(RATE_MSG, false);
+      return; // uudelleenyritys on jo ajastettu
+    }
+    clearTimeout(gridRetry);
     const seq = ++S.gseq;
     const now = nowMs();
     if (!force && S.gridData && now - S.gridAt < GRID_TTL && gridCovers(S.grid, S.view)) {
@@ -12677,8 +12689,9 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     const grid = makeGrid(S.view);
     if (S.tab === 'cloud') status('Haetaan ennustetta…');
     try {
-      const res = await withTimeout(fetchFn, gridUrl(grid, CLOUD_HOURS, { m15: M15_STEPS }), 15000);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Yksi haku kaikille tunneille (48 h) ja 15 minuutin sateelle: erillinen jatkohaku kuluttaisi kutsurajaa toiseen kertaan
+      const res = await withTimeout(fetchFn, gridUrl(grid, MODEL_HOURS + 1, { m15: M15_STEPS }), 15000);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const data = parseGrid(await res.json(), grid);
       if (seq !== S.gseq) return;
       S.grid = grid;
@@ -12688,7 +12701,14 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
       onSource('cloudmap', true, `${grid.rows * grid.cols} pistettä${data.m15 ? ', 15 min' : ''}`);
     } catch (err) {
       onSource('cloudmap', false, err);
-      if (seq === S.gseq && S.tab === 'cloud') status('Ennuste ei vastannut juuri nyt.', true);
+      if (seq !== S.gseq) return;
+      if (err?.status === 429) {
+        // Kutsuraja täynnä (minuuttiraja): kerrotaan syy ja yritetään itse uudelleen minuutin kuluttua
+        if (S.tab === 'cloud') status(RATE_MSG, false);
+        gridBlockedUntil = Date.now() + 65000;
+        clearTimeout(gridRetry);
+        gridRetry = setTimeout(() => S.open && loadGrid(true), 65500);
+      } else if (S.tab === 'cloud') status('Ennuste ei vastannut juuri nyt.', true);
       return;
     }
     if (S.tab === 'cloud') {
@@ -13418,8 +13438,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.4.1';
-const BUILD = '6ab30edc58'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.4.2';
+const BUILD = '7e36926298'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

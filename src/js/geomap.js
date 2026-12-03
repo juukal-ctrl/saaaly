@@ -229,7 +229,10 @@ export function placeLabels(view, cities, { max = 14, skip = null, skipW = 0, av
 // ---------- Ennusteruudukko (Open-Meteo) ----------
 
 /** Säännöllinen lat/lon-ruudukko näkymän ympärille: väli noin stepKm, enintään maxPts pistettä. */
-export function makeGrid(view, { stepKm = Math.max(12, Math.min(60, view.km / 12)), maxPts = 250, margin = 0.08 } = {}) {
+// Open-Meteo laskee jokaisen pisteen omaksi kutsukseen (ilmainen raja 600 kutsua minuutissa ja 10 000 päivässä samasta osoitteesta),
+// joten ruudukko pidetään pienenä: 200 pistettä riittää (avaus ja pari zoomausta minuutissa mahtuu rajaan; ylitys yritetään uudelleen minuutin kuluttua), koska mallien oma tarkkuus on 10–25 km ja kenttä interpoloidaan.
+// Reunus (12 %, vähintään ¾ ruutua) estää uuden haun pienissä siirroissa.
+export function makeGrid(view, { stepKm = Math.max(12, Math.min(60, view.km / 12)), maxPts = 200, margin = 0.12 } = {}) {
   const b = viewBounds(view);
   const latMid = (b.s + b.n) / 2;
   let dLat = stepKm / 111.2;

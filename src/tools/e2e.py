@@ -624,6 +624,25 @@ with sync_playwright() as pw:
     check('kartta: jos karttatiilet eivät tule, oma pohjakartta ja kaupunkinimet jäävät, eikä hakuja toisteta', t_map_notiles)
     ctx18.close()
 
+    # Open-Meteon kutsuraja täynnä (429) ruudukkohaussa: syy kerrotaan, eikä ruudukkoa haeta kahdesti samalla avauksella
+    ctx19, page19 = new_page(browser)
+    grid_calls = []
+    GRID_RX = re.compile(r'https://api\.open-meteo\.com/v1/forecast\?latitude=[-\d.]+,')  # monen pisteen haku
+    ctx19.route(GRID_RX, lambda r: (grid_calls.append(r.request.url), r.fulfill(status=429, headers=CORS, body='{"error":true,"reason":"Minutely API request limit exceeded. Please try again in one minute."}')))
+    def t_map_ratelimit():
+        page19.goto(BASE)
+        ready(page19)
+        page19.click('.map-btn')
+        page19.click('[data-tab="cloud"]')
+        expect(page19.locator('.mv-panel')).to_contain_text('kutsuraja', timeout=15000)
+        assert len(grid_calls) == 1, f'{len(grid_calls)} ruudukkohakua'
+        q = grid_calls[0].split('?', 1)[1]
+        assert len(re.search(r'latitude=([^&]+)', q)[1].split(',')) <= 200, 'ruudukossa liikaa pisteitä'
+        assert 'forecast_hours=49' in q and 'minutely_15=' in q, 'kaikki tunnit ja 15 min yhdellä haulla'
+        page19.keyboard.press('Escape')
+    check('kartta: Open-Meteon kutsuraja (429) kerrotaan, ruudukko enintään 200 pistettä yhdellä haulla', t_map_ratelimit)
+    ctx19.close()
+
     def t_day():
         goto_page(page, 2)
         row = page.locator('#daily .wd').nth(1)

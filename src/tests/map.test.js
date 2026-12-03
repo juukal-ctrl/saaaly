@@ -64,14 +64,16 @@ test('kartta: RainViewerin kaikki 10 minuutin kehykset, uusin aina mukana', () =
 test('kartta: ennusteruudukko kattaa näkymän ja pysyy pistemäärärajassa', () => {
   const v = makeView({ lon: 22.27, lat: 60.45, km: 480, w: 412, h: 860 });
   const g = makeGrid(v);
-  assert.ok(g.rows * g.cols <= 250, `${g.rows * g.cols} pistettä`);
-  assert.ok(g.dLat * 111.2 < 60, `väli ${g.dLat * 111.2} km`);
+  assert.ok(g.rows * g.cols <= 200, `${g.rows * g.cols} pistettä (Open-Meteo laskee jokaisen pisteen kutsuksi)`);
+  assert.ok(g.dLat * 111.2 < 80, `väli ${g.dLat * 111.2} km`);
   assert.ok(gridCovers(g, v));
   assert.ok(!gridCovers(g, panView(v, 2000, 0)));
   // Lähelle zoomatessa harva ruudukko ei kelpaa, vaan haetaan tiheämpi
   assert.ok(!gridCovers(g, zoomView(v, 6)));
   const url = gridUrl(g);
   assert.match(url, /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?latitude=[-\d.,]+&longitude=[-\d.,]+&hourly=cloud_cover,precipitation,snowfall&forecast_hours=25&timeformat=unixtime&timezone=GMT$/);
+  const v320 = makeGrid(makeView({ lon: 22.27, lat: 60.45, km: 320, w: 412, h: 860 }));
+  assert.ok(v320.dLat * 111.2 < 50, `oletusnäkymän väli ${v320.dLat * 111.2} km`);
   assert.equal(new URL(url).searchParams.get('latitude').split(',').length, g.rows * g.cols);
 });
 
