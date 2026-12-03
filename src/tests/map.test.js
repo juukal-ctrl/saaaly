@@ -93,12 +93,45 @@ test('kartta: värit selkeälle, pilvelle, sateelle ja lumelle', () => {
   const c = cloudColor(100, false);
   assert.ok(c[3] > 0.5);
   assert.equal(precipColor(0.02), null);
-  const light = precipColor(0.3);
-  const heavy = precipColor(8);
-  assert.ok(heavy[3] > light[3]);
   const snow = precipColor(0.6, 1);
   assert.notDeepEqual(snow, precipColor(0.6, 0), 'lumi erottuu sateesta');
-  assert.ok(precipColor(0.6, 1, true)[0] > 200, 'tummalla kartalla lumi on vaalea');
+});
+
+test('kartta: malliennusteen sade samoin portain ja värein kuin tutka, täysin peittävä ja kova raja 0,1 mm/h:ssa', async () => {
+  const { precipBand, PRECIP_STEPS, RAIN_RGB, SNOW_RGB } = await import('../js/geomap.js');
+  const { FMI_COLORS } = await import('../js/radar.js');
+  assert.deepEqual(PRECIP_STEPS, [0.1, 0.3, 0.7, 1.5, 3, 6, 10, 20, 40]);
+  const fmi = FMI_COLORS.slice(0, 9).map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).join());
+  assert.deepEqual(RAIN_RGB.map((c) => c.join()), fmi);
+  assert.equal(precipBand(0.0999), -1);
+  assert.equal(precipColor(0.0999), null, 'ei pehmeää reunaa rajan alla');
+  const cases = [[0.1, 0], [0.2, 0], [0.3, 1], [0.69, 1], [0.7, 2], [1.2, 2], [1.5, 3], [2.9, 3], [3, 4], [6, 5], [9.9, 5], [10, 6], [20, 7], [40, 8], [500, 8]];
+  for (const [mm, k] of cases) {
+    assert.equal(precipBand(mm), k, `${mm} mm/h`);
+    assert.deepEqual(precipColor(mm), [...RAIN_RGB[k], 1], `${mm} mm/h`);
+    assert.deepEqual(precipColor(mm, 1), [...SNOW_RGB[k], 1], `lumi ${mm} mm/h`);
+  }
+  // Tihku, heikko, kohtalainen ja runsas sade näyttävät samalta kuin tutkan vastaavat dBZ-luokat
+  assert.equal(precipColor(0.15).slice(0, 3).join(), fmi[0]);
+  assert.equal(precipColor(1).slice(0, 3).join(), fmi[2]);
+  assert.equal(precipColor(4).slice(0, 3).join(), fmi[4]);
+  // Lumi vain, kun vähintään puolet on lunta
+  assert.deepEqual(precipColor(2, 0.49), precipColor(2, 0));
+  assert.notDeepEqual(precipColor(2, 0.5), precipColor(2, 0));
+  // Kentän piirto: vain paletin värejä, peittävyys 255 (piirrettäessä kerrotaan tutkan peittävyydellä)
+  const v = makeView({ lon: 22.27, lat: 60.45, km: 80, w: 60, h: 40 });
+  const img = { width: 30, height: 20, data: new Uint8ClampedArray(30 * 20 * 4) };
+  const { paintField } = await import('../js/geomap.js');
+  paintField(img, v, 2, (lon) => precipColor((lon - 21.8) * 12));
+  const pal = new Set([...fmi, ...SNOW_RGB.map((c) => c.join())]);
+  let n = 0;
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (!img.data[i + 3]) continue;
+    assert.equal(img.data[i + 3], 255);
+    assert.ok(pal.has(`${img.data[i]},${img.data[i + 1]},${img.data[i + 2]}`));
+    n++;
+  }
+  assert.ok(n > 100 && n < 600, `${n}`);
 });
 
 test('kartta: pohjakartan purku, valinta ja nimien sijoittelu', () => {
@@ -183,15 +216,14 @@ test('kartta: esimerkkitilan tutkakuva on oikean kokoinen PNG, tulevalle ajalle 
   assert.match(err.headers.get('content-type'), /xml/);
 });
 
-// ---------- Karttatiilet (CARTO) ----------
+// ---------- Karttatiilet (OpenStreetMap) ----------
 
-test('kartta: karttatiilien osoitteet, palvelimen valinta ja tiilitaso katutasolle asti', async () => {
-  const { baseZoom, baseTileUrl, CARTO_HOSTS, BASE_ZMAX } = await import('../js/geomap.js');
-  assert.equal(baseTileUrl({ z: 10, x: 582, y: 296 }), 'https://c.basemaps.cartocdn.com/rastertiles/voyager_nolabels/10/582/296@2x.png');
-  assert.equal(baseTileUrl({ z: 10, x: 583, y: 296 }, { labels: true }), 'https://d.basemaps.cartocdn.com/rastertiles/voyager_only_labels/10/583/296@2x.png');
-  assert.equal(baseTileUrl({ z: 10, x: 584, y: 296 }, { dark: true }), 'https://a.basemaps.cartocdn.com/dark_nolabels/10/584/296@2x.png');
-  assert.equal(baseTileUrl({ z: 3, x: 1, y: 0 }, { dark: true, labels: true, retina: false }), 'https://b.basemaps.cartocdn.com/dark_only_labels/3/1/0.png');
-  assert.equal(CARTO_HOSTS.length, 4);
+test('kartta: karttatiilien osoitteet (yksi palvelin) ja tiilitaso katutasolle asti', async () => {
+  const { baseZoom, baseTileUrl, OSM_TILES, BASE_ZMAX } = await import('../js/geomap.js');
+  assert.equal(OSM_TILES, 'https://tile.openstreetmap.org');
+  assert.equal(baseTileUrl({ z: 10, x: 582, y: 296 }), 'https://tile.openstreetmap.org/10/582/296.png');
+  assert.equal(baseTileUrl({ z: 3, x: 1, y: 0 }), 'https://tile.openstreetmap.org/3/1/0.png');
+  assert.equal(BASE_ZMAX, 19);
   // Katutaso: puhelimessa vähintään taso 16, eikä tiiliä ole koskaan liikaa
   const street = makeView({ lon: 22.27, lat: 60.45, km: KM_MIN, w: 412, h: 915 });
   assert.ok(KM_MIN <= 0.6 && baseZoom(street) >= 16 && baseZoom(street) <= BASE_ZMAX, `${baseZoom(street)}`);
@@ -201,7 +233,7 @@ test('kartta: karttatiilien osoitteet, palvelimen valinta ja tiilitaso katutasol
     assert.ok(n >= 2 && n <= 28, `${km} km: ${n} tiiltä`);
   }
   // Leveällä näytöllä taso ei ylitä rajaa, vaan tiiliä venytetään
-  assert.equal(baseZoom(makeView({ lon: 22.27, lat: 60.45, km: KM_MIN, w: 2400, h: 1400 })), BASE_ZMAX);
+  assert.equal(baseZoom(makeView({ lon: 22.27, lat: 60.45, km: KM_MIN, w: 4800, h: 2400 })), BASE_ZMAX);
 });
 
 /** Hallittava fetch: jokainen kutsu jää odottamaan, kunnes testi vastaa. */
@@ -290,7 +322,7 @@ test('kartta: esimerkkitilan karttatiilet ovat oikean kokoisia PNG-kuvia', async
     assert.equal(buf.subarray(1, 4).toString('latin1'), 'PNG');
     return `${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}`;
   };
-  assert.equal(await size('https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/12/2329/1186@2x.png'), '512x512');
-  assert.equal(await size('https://b.basemaps.cartocdn.com/dark_only_labels/12/2329/1186.png'), '256x256');
-  assert.equal((await fetchFn('https://c.basemaps.cartocdn.com/rastertiles/voyager_nolabels/x.png')).status, 404);
+  assert.equal(await size('https://tile.openstreetmap.org/12/2329/1186.png'), '256x256');
+  assert.equal(await size('https://tile.openstreetmap.org/17/74552/37968.png'), '256x256');
+  assert.equal((await fetchFn('https://tile.openstreetmap.org/12/x.png')).status, 404);
 });

@@ -1,6 +1,8 @@
 // geomap.js: kartan laskenta ilman DOMia. Web Mercator -projektio (sama kuin karttatiilissä), näkymä ja tiilet,
-// karttatiilien osoitteet (CARTO, OpenStreetMap-aineisto), sovelluksen oman pohjakartan purku ja piirto kankaalle,
+// karttatiilien osoitteet (OpenStreetMapin vakiotyyli), sovelluksen oman pohjakartan purku ja piirto kankaalle,
 // ennusteruudukko (Open-Meteo: monta pistettä yhdellä haulla) ja värit.
+
+import { FMI_COLORS } from './radar.js';
 
 export const TILE = 256;
 const D2R = Math.PI / 180;
@@ -93,22 +95,21 @@ export function tilesFor(view, z) {
   return out;
 }
 
-// ---------- Karttatiilet (CARTO: Voyager päivällä, Dark Matter tummassa teemassa) ----------
+// ---------- Karttatiilet (OpenStreetMapin vakiotyyli, nimet kuvassa) ----------
 
-// Neljä rinnakkaista palvelinta; tiili valitsee aina saman (selaimen välimuisti osuu). Nimet kirjoitettu auki, jotta
-// tools/build.mjs:n CSP-lista ja tests/deploy.test.js löytävät ne.
-export const CARTO_HOSTS = ['https://a.basemaps.cartocdn.com', 'https://b.basemaps.cartocdn.com', 'https://c.basemaps.cartocdn.com', 'https://d.basemaps.cartocdn.com'];
-export const BASE_ZMAX = 18; // tätä tarkempaa tasoa ei haeta, vaan tiiliä venytetään
+// Yksi palvelin (OpenStreetMap pyytää olemaan käyttämättä vanhoja a–c-aliverkkotunnuksia). Käyttöehdot: näkyvä
+// lähdemaininta, ei ennakkohakuja eikä massalatausta; selain lähettää Refererin itse.
+export const OSM_TILES = 'https://tile.openstreetmap.org';
+export const BASE_ZMAX = 19; // tätä tarkempaa tasoa ei haeta, vaan tiiliä venytetään
 
-/** Pohjakartan tiilitaso: lähin kokonainen taso (tiili näkyy 0,71–1,41-kertaisena). */
+/** Pohjakartan tiilitaso: lähin kokonainen taso (256 px:n tiili näkyy 0,71–1,41-kertaisena). */
 export function baseZoom(view, max = BASE_ZMAX) {
   return clamp(Math.round(Math.log2(view.scale / TILE)), 1, max);
 }
 
-/** Karttatiilen osoite: pohja ilman nimiä tai pelkät nimet (piirretään sään päälle). retina = 512 px:n tiili. */
-export function baseTileUrl(t, { dark = false, labels = false, retina = true } = {}) {
-  const style = dark ? (labels ? 'dark_only_labels' : 'dark_nolabels') : labels ? 'rastertiles/voyager_only_labels' : 'rastertiles/voyager_nolabels';
-  return `${CARTO_HOSTS[(t.x + t.y) % 4]}/${style}/${t.z}/${t.x}/${t.y}${retina ? '@2x' : ''}.png`;
+/** Karttatiilen osoite (256 px PNG). */
+export function baseTileUrl(t) {
+  return `${OSM_TILES}/${t.z}/${t.x}/${t.y}.png`;
 }
 
 /** RainViewerin tiili: 256 px, värimaailma Universal Blue (2) ja pehmennys; lumi samoilla väreillä kuin sade (1_0), jotta se näkyy vaalealla kartalla. */
@@ -355,33 +356,30 @@ export function cloudColor(v, dark) {
   return dark ? [226, 228, 246, 0.1 + 0.55 * t] : [104, 110, 146, 0.1 + 0.5 * t];
 }
 
-/** Sade mm/h -> väri; snowShare 0..1 sävyttää lumen turkoosiksi (vaalea kartta) tai valkeaksi (tumma kartta). */
-export function precipColor(mm, snowShare = 0, dark = false) {
-  if (!(mm >= 0.03)) return null;
-  const fadeIn = smooth(0.03, 0.3, mm); // pehmeä reuna: ei portaita heikon sateen rajalla
-  const t = smooth(0.08, 6, Math.log1p(mm * 2) * 1.35);
-  const stops = [
-    [0, [128, 182, 255, 0.42]],
-    [0.4, [72, 122, 246, 0.62]],
-    [0.75, [66, 62, 214, 0.76]],
-    [1, [152, 52, 206, 0.86]],
-  ];
-  let c = stops[stops.length - 1][1];
-  for (let i = 1; i < stops.length; i++) {
-    if (t <= stops[i][0]) {
-      const [t0, c0] = stops[i - 1];
-      const [t1, c1] = stops[i];
-      const k = (t - t0) / (t1 - t0 || 1);
-      c = c0.map((v, j) => v + (c1[j] - v) * k);
-      break;
-    }
-  }
-  if (snowShare > 0) {
-    const s = clamp(snowShare, 0, 1);
-    const to = dark ? [214, 238, 255] : [38, 172, 206];
-    c = [c[0] + (to[0] - c[0]) * s, c[1] + (to[1] - c[1]) * s, c[2] + (to[2] - c[2]) * s, c[3]];
-  }
-  return [c[0], c[1], c[2], c[3] * fadeIn];
+// Sateen värit samoina portaina kuin tutkassa (Ilmatieteen laitoksen selite), jotta tutka, tutkaennuste ja malliennuste
+// näyttävät samalta. Rajat mm/h: tihku 0,1–0,3, heikko 0,3–1,5, kohtalainen 1,5–6, runsas 6–20, rankka yli 20.
+export const PRECIP_STEPS = [0.1, 0.3, 0.7, 1.5, 3, 6, 10, 20, 40];
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+export const RAIN_RGB = FMI_COLORS.slice(0, PRECIP_STEPS.length).map(hex);
+// Lumi: samat portaat jäänsinisestä tummaan violettiin (erottuu sateesta, näkyy vaalealla ja tummalla kartalla).
+export const SNOW_RGB = ['#D8ECFF', '#B4D7FF', '#8CBBFF', '#6A9CF5', '#5079E6', '#3F59CF', '#3A3FB4', '#3B2A94', '#3A1F74'].map(hex);
+
+/** Sateen porras: −1 = alle 0,1 mm/h (ei väriä), muuten 0..8. */
+export function precipBand(mm) {
+  let k = -1;
+  while (k + 1 < PRECIP_STEPS.length && mm >= PRECIP_STEPS[k + 1]) k++;
+  return k;
+}
+
+/**
+ * Sade mm/h -> [r, g, b, 1] tai null: täysi värisävy portaittain (ei pehmeää reunaa), lumi omilla väreillään, kun
+ * lumen osuus snowShare on vähintään puolet. Peittävyys säädetään piirrettäessä (sama kuin tutkalla).
+ */
+export function precipColor(mm, snowShare = 0) {
+  const k = precipBand(mm);
+  if (k < 0) return null;
+  const c = (snowShare >= 0.5 ? SNOW_RGB : RAIN_RGB)[k];
+  return [c[0], c[1], c[2], 1];
 }
 
 /**
@@ -411,10 +409,11 @@ export function paintField(img, view, step, sample) {
   return img;
 }
 
-/** Ruudukon reunoilla kenttä häivytetään (ei kovaa reunaa). Palauttaa kertoimen 0..1. */
-export function edgeFade(grid, lon, lat) {
+/** Ruudukon reunalla kenttä häivytetään width ruudun matkalla (0 = kova reuna). Palauttaa kertoimen 0..1. */
+export function edgeFade(grid, lon, lat, width = 0.7) {
   const fx = (lon - grid.w) / grid.dLon;
   const fy = (grid.n - lat) / grid.dLat;
   const d = Math.min(fx, fy, grid.cols - 1 - fx, grid.rows - 1 - fy);
-  return clamp(d / 0.7, 0, 1);
+  if (!(width > 0)) return d >= 0 ? 1 : 0;
+  return clamp(d / width, 0, 1);
 }

@@ -198,38 +198,19 @@ export async function syntheticRadarPng({ bbox, w, h, tMs, scenario = 'mixed', a
 
 // ---------- Karttatiilet ilman verkkoa (esimerkkitila ja testit) ----------
 
-const TILE_STYLES = {
-  light: { land: [242, 239, 233, 255], water: [196, 220, 232, 255], road: [255, 255, 255, 255], major: [250, 213, 160, 255], park: [214, 232, 200, 255], text: [92, 92, 104, 255], halo: [255, 255, 255, 235] },
-  dark: { land: [38, 38, 42, 255], water: [20, 22, 28, 255], road: [62, 62, 68, 255], major: [86, 86, 92, 255], park: [34, 44, 38, 255], text: [200, 200, 206, 255], halo: [20, 20, 24, 220] },
-};
+// OpenStreetMapin vakiotyylin sävyt (maa, vesi, tiet, pääväylät, puistot, nimet ja niiden reunus)
+const TILE_PALETTE = [[0, 0, 0, 0], [242, 239, 233, 255], [170, 211, 223, 255], [255, 255, 255, 255], [252, 214, 164, 255], [200, 250, 204, 255], [60, 60, 70, 255], [255, 255, 255, 255]];
 
 /**
- * Keksitty karttatiili CARTOn osoitteelle (…/{z}/{x}/{y}[@2x].png): pohja (maa, järviä, puistoja ja tieverkko, joka
- * tihenee lähennettäessä) tai pelkät nimet (läpinäkyvä, muutama "nimi" palkkeina). Sama tiili saa aina saman kuvan.
+ * Keksitty karttatiili OpenStreetMapin osoitteelle (…/{z}/{x}/{y}.png, 256 px): maa, järviä, puistoja, tieverkko, joka
+ * tihenee lähennettäessä, ja muutama "nimi" palkkeina (nimet ovat tiilessä kuten oikeassakin). Sama tiili = sama kuva.
  */
-export async function syntheticTilePng({ z, x, y, size = 256, dark = false, labels = false }) {
-  const c = TILE_STYLES[dark ? 'dark' : 'light'];
+export async function syntheticTilePng({ z, x, y, size = 256 }) {
   const n = 2 ** z;
   const idx = new Uint8Array(size * size);
-  if (labels) {
-    const r = rng(((z * 73856093) ^ (x * 19349663) ^ (y * 83492791)) >>> 0);
-    const k = size / 256;
-    for (let m = 0; m < 3; m++) {
-      const lx = Math.floor((16 + r() * 150) * k);
-      const ly = Math.floor((24 + r() * 200) * k);
-      const lw = Math.floor((36 + r() * 50) * k);
-      const lh = Math.max(3, Math.floor(7 * k));
-      for (let yy = ly - 2; yy < ly + lh + 2; yy++) for (let xx = lx - 2; xx < lx + lw + 2; xx++) {
-        if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
-        const inner = xx >= lx && xx < lx + lw && yy >= ly && yy < ly + lh;
-        idx[yy * size + xx] = inner ? 2 : Math.max(idx[yy * size + xx], 1);
-      }
-    }
-    return encodePng(size, size, idx, [[0, 0, 0, 0], c.halo, c.text]);
-  }
   const g = 3 * 2 ** Math.min(z, 15); // teitä kolme tiiltä kohti, tasolta 15 eteenpäin tiet vain levenevät
   const pxPer = (size * n) / g; // kuvapisteitä teiden välillä
-  const wide = Math.max(1, size / 256) * 1.2;
+  const wide = 1.2;
   for (let py = 0; py < size; py++) {
     const wy = (y + (py + 0.5) / size) / n;
     const gy = wy * g;
@@ -246,7 +227,17 @@ export async function syntheticTilePng({ z, x, y, size = 256, dark = false, labe
       idx[py * size + px] = v;
     }
   }
-  return encodePng(size, size, idx, [[0, 0, 0, 0], c.land, c.water, c.road, c.major, c.park]);
+  const r = rng(((z * 73856093) ^ (x * 19349663) ^ (y * 83492791)) >>> 0);
+  for (let m = 0; m < 3; m++) {
+    const lx = Math.floor(16 + r() * 150);
+    const ly = Math.floor(24 + r() * 200);
+    const lw = Math.floor(30 + r() * 40);
+    for (let yy = ly - 2; yy < ly + 8; yy++) for (let xx = lx - 2; xx < lx + lw + 2; xx++) {
+      if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+      idx[yy * size + xx] = xx >= lx && xx < lx + lw && yy >= ly && yy < ly + 6 ? 6 : 7;
+    }
+  }
+  return encodePng(size, size, idx, TILE_PALETTE);
 }
 
 /** Suosikkien nykysää (Open-Meteon current-muoto, monta pistettä = taulukko) samasta esimerkkisäästä kuin ennuste. */
@@ -587,11 +578,10 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       return new Response(await syntheticRadarPng({ bbox, w, h, tMs: t, scenario, anchorMs: now }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'api.rainviewer.com') return json(syntheticRadarMaps(nowMs ?? Date.now()));
-    if (/^[a-d]\.basemaps\.cartocdn\.com$/.test(url.hostname)) {
-      const m = /\/(dark_|rastertiles\/voyager_)(nolabels|only_labels)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/.exec(url.pathname);
+    if (url.hostname === 'tile.openstreetmap.org') {
+      const m = /^\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
       if (!m) return new Response('ei tiiltä', { status: 404, headers: { 'content-type': 'text/plain' } });
-      const png = await syntheticTilePng({ z: +m[3], x: +m[4], y: +m[5], size: m[6] ? 512 : 256, dark: m[1] === 'dark_', labels: m[2] === 'only_labels' });
-      return new Response(png, { headers: { 'content-type': 'image/png' } });
+      return new Response(await syntheticTilePng({ z: +m[1], x: +m[2], y: +m[3] }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
     if (url.hostname === 'api.open-meteo.com') {

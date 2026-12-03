@@ -110,26 +110,25 @@ def tile_route(route):
     tile_log.append(route.request.url)
     route.fulfill(status=200, headers={'content-type': 'image/png', 'access-control-allow-origin': '*'}, body=TILE_BYTES)
 
-# Karttatiilet (CARTO): esimerkkitilan keksityt kuvat (tools/mock.mjs). Kuvio toistuu 4 tiilen välein ja on sama kaikilla
-# tasoilla, jotta node-kutsuja on vähän (enintään 16 tyyliä kohti).
-CARTO_RX = re.compile(r'https://[a-z0-9.-]*cartocdn\.com/')
-CARTO_URL = re.compile(r'^https://([a-d])\.basemaps\.cartocdn\.com/(rastertiles/voyager_nolabels|rastertiles/voyager_only_labels|dark_nolabels|dark_only_labels)/(\d+)/(\d+)/(\d+)(@2x)?\.png$')
-carto_log = []
+# Karttatiilet (OpenStreetMap): esimerkkitilan keksityt kuvat (tools/mock.mjs). Kuvio toistuu 4 tiilen välein ja on sama
+# kaikilla tasoilla, jotta node-kutsuja on vähän (enintään 16).
+OSM_RX = re.compile(r'https://tile\.openstreetmap\.org/')
+OSM_URL = re.compile(r'^https://tile\.openstreetmap\.org/(\d+)/(\d+)/(\d+)\.png$')
+osm_log = []
 
-def carto_route(route):
+def osm_route(route):
     url = route.request.url
-    carto_log.append(url)
-    m = CARTO_URL.match(url)
+    osm_log.append(url)
+    m = OSM_URL.match(url)
     if not m:
         return route.fulfill(status=404, headers=CORS, body='ei tiiltä')
-    canon = f'https://a.basemaps.cartocdn.com/{m[2]}/10/{int(m[4]) % 4}/{int(m[5]) % 4}{m[6] or ""}.png'
-    d = mock_data(canon)
+    d = mock_data(f'https://tile.openstreetmap.org/10/{int(m[2]) % 4}/{int(m[3]) % 4}.png')
     route.fulfill(status=200, headers={'content-type': 'image/png', 'access-control-allow-origin': '*', 'cache-control': 'max-age=60'}, body=base64.b64decode(d['b64']))
 
 def install(ctx):
     ctx.route(DATA_RX, data_route)
     ctx.route(TILE_RX, tile_route)
-    ctx.route(CARTO_RX, carto_route)
+    ctx.route(OSM_RX, osm_route)
     ctx.route(re.compile(r'https://generativelanguage\.googleapis\.com/'), gemini_route)
     ctx.route(re.compile(r'https://(nominatim\.openstreetmap\.org|aistudio\.google\.com)/'), other_route)
 
@@ -333,7 +332,7 @@ with sync_playwright() as pw:
     def t_map():
         goto_page(page, 0)
         tile_log.clear()
-        carto_log.clear()
+        osm_log.clear()
         n0 = len(net_log)
         page.click('.map-btn')
         expect(page.locator('#mapView')).to_be_visible()
@@ -343,7 +342,7 @@ with sync_playwright() as pw:
         assert fmi and all(FMI_RX.match(u) for u in fmi), fmi[:2]
         assert len(set(fmi)) == 25 and d['fmiReq'] == 25, f'tutkakuvia {len(set(fmi))} / {d["fmiReq"]}'
         assert not tile_log, 'Suomessa ei pidä hakea RainViewerin tiiliä'
-        assert carto_log and all(CARTO_URL.match(u) for u in carto_log), carto_log[:3]
+        assert osm_log and all(OSM_URL.match(u) for u in osm_log), osm_log[:3]
         assert d['src'] == 'fmi' and d['map'] == 'nordic', d
         # Yksi aikajana: havainnot 2 h (5 min), tutkaennuste 2 h (5 min) ja malliennuste 48 h asti
         assert d['segs'][:2] == ['obs:25', 'nowcast:24'] and d['segs'][2].startswith('model:'), d['segs']
@@ -463,53 +462,67 @@ with sync_playwright() as pw:
     # ---- Karttatiilet, paikannimet sään päällä, tarkka tutkaennuste ja oma GPS-sijainti ----
     FMI_HEX = ['6CEBF3', '58C797', '409857', 'F1F35A', 'DFC40A', 'EB951A', 'E85616', 'CE0202', '830A46', 'FA51A5']
     FMI_RGB = {','.join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4)) for h in FMI_HEX}
-    TILE_KEY = re.compile(r'/(\d+)/(\d+)/(\d+)(?:@2x)?\.png$')
+    SNOW_HEX = ['D8ECFF', 'B4D7FF', '8CBBFF', '6A9CF5', '5079E6', '3F59CF', '3A3FB4', '3B2A94', '3A1F74']
+    MODEL_RGB = {','.join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4)) for h in FMI_HEX[:9] + SNOW_HEX}
+    TILE_KEY = re.compile(r'/(\d+)/(\d+)/(\d+)\.png$')
+    CANVAS_COLORS = "(sel) => { const c = document.querySelector(sel); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const m = {}; let partial = 0, n = 0, lum = 0; for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; n++; lum += 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]; if (d[i + 3] < 255) partial++; const k = d[i] + ',' + d[i + 1] + ',' + d[i + 2]; m[k] = (m[k] || 0) + 1; } return { n, partial, lum: n ? lum / n : 0, colors: m }; }"
     AXE_JS = os.environ.get('AXE_JS')  # valinnainen: axe-core (axe.min.js) saavutettavuustarkistukseen
 
     def wait_tiles(pg, zmin=0):
-        pg.wait_for_function("(z) => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.lblShown && d.z >= z; }", arg=zmin, timeout=20000)
+        pg.wait_for_function("(z) => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.z >= z; }", arg=zmin, timeout=20000)
 
     ctx16, page16 = new_page(browser, geo=True)
     def t_map_tiles():
         page16.goto(BASE)
         ready(page16)
-        carto_log.clear()
+        osm_log.clear()
         page16.click('.map-btn')
         page16.wait_for_function(RADAR_READY, timeout=20000)
         wait_tiles(page16)
         d = page16.evaluate(MAP_DEBUG)
         vis = set(d['tiles'])
-        urls = list(carto_log)
-        # Vain CARTOn palvelimilta, vain näkyvät tiilet (pohja + nimet), teeman mukainen tyyli
-        assert urls and all(CARTO_URL.match(u) for u in urls), urls[:3]
+        urls = list(osm_log)
+        # Vain OpenStreetMapin tiilipalvelimelta (yksi osoite), vain näkyvät tiilet, kukin kerran
+        assert urls and all(OSM_URL.match(u) for u in urls), urls[:3]
         assert all('/'.join(TILE_KEY.search(u).groups()) in vis for u in urls), (sorted(vis)[:4], urls[:4])
-        assert len(set(urls)) == len(urls) <= 2 * len(vis), f'{len(urls)} hakua, {len(vis)} näkyvää tiiltä'
-        styles = {CARTO_URL.match(u)[2] for u in urls}
-        night = not page16.evaluate("document.body.classList.contains('light')")  # testiaika klo 20.04: tumma teema
-        assert styles == ({'dark_nolabels', 'dark_only_labels'} if night else {'rastertiles/voyager_nolabels', 'rastertiles/voyager_only_labels'}), styles
+        assert len(set(urls)) == len(urls) <= len(vis), f'{len(urls)} hakua, {len(vis)} näkyvää tiiltä'
         print(f'        (avaus: {len(urls)} tiilihakua, {len(vis)} näkyvää tiiltä, taso {d["z"]})')
-        # Kerrokset: pohja, sää, paikannimet, merkit; nimikankaalla on jotain, omia kaupunkinimiä ei piirretä päällekkäin
+        # Kerrokset: pohja (tiilet), sää, kaupunkinimet ja merkit sään päällä
         order = page16.evaluate("[...document.querySelectorAll('.mv-stage > *')].map((e) => e.className)")
-        assert order == ['mv-base', 'mv-wx', 'mv-lbl', 'mv-marks'], order
-        ink = page16.evaluate("(() => { const c = document.querySelector('.mv-lbl'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; })()")
-        assert ink > 200, f'nimikerros on tyhjä ({ink})'
-        assert page16.locator('.mv-marks .mv-label:not(.mv-here)').count() == 0, 'omat kaupunkinimet karttatiilien nimien päällä'
+        assert order == ['mv-base', 'mv-wx', 'mv-marks'], order
+        assert page16.locator('.mv-marks .mv-label:not(.mv-here)').count() > 0, 'kaupunkinimet puuttuvat sään päältä'
         expect(page16.locator('.mv-marks .mv-here')).to_have_text('Turku')
         attr = page16.locator('.mv-attr').inner_text().replace('\xa0', ' ')
-        assert '© OpenStreetMap-tekijät © CARTO' in attr and 'Ilmatieteen laitos' in attr, attr
+        assert '© OpenStreetMap-tekijät' in attr and 'CARTO' not in attr and 'Ilmatieteen laitos' in attr, attr
+        # Testiaika klo 20.04: tumma teema, joten vaaleat tiilet on tummennettu suodattimella
+        night = not page16.evaluate("document.body.classList.contains('light')")
+        base = page16.evaluate(CANVAS_COLORS, '.mv-base')
+        assert night and d['tileDark'] and base['lum'] < 110, (night, d['tileDark'], round(base['lum']))
         # Tutkaennuste: peittävät kuvapisteet ja vain Ilmatieteen laitoksen selitteen värit
         for i in (0, 9, 23):
             px = page16.evaluate("(i) => window.__saaaly.map.ncPixels(i)", i)
             assert px and px['opaque'] > 100 and px['partial'] == 0, (i, {k: px[k] for k in ('w', 'h', 'opaque', 'partial')})
             bad = set(px['colors']) - FMI_RGB
             assert not bad, (i, sorted(bad)[:5])
+        # Malliennuste (aikajanan kohdat 49–): samat portaat ja värit kuin tutkassa (tai lumen värit), täysin peittävä
+        found = 0
+        for i in range(49, 89, 4):
+            page16.evaluate(SET_RANGE, i)
+            page16.wait_for_function("() => window.__saaaly.map.debug().ready", timeout=10000)
+            page16.wait_for_timeout(80)
+            px = page16.evaluate(CANVAS_COLORS, '.mv-wx')
+            bad = set(px['colors']) - MODEL_RGB
+            assert not bad and px['partial'] == 0, (i, sorted(bad)[:5], px['partial'])
+            found += px['n']
+        assert found > 1000, f'malliennusteessa ei sadetta ({found})'
+        page16.evaluate(SET_RANGE, 24)
         # GPS-lupa on annettu: sininen piste näkyy, eikä sitä ole keskitetty itsestään
         page16.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.gps && d.gpsWatch; }", timeout=10000)
         expect(page16.locator('.mv-gps')).to_be_visible()
         g = page16.evaluate(MAP_DEBUG)['gps']
         assert abs(g['lat'] - TURKU[0]) < 1e-6 and abs(g['lon'] - TURKU[1]) < 1e-6, g
         # Siirto: haetaan vain uudet näkyvät tiilet
-        n0 = len(carto_log)
+        n0 = len(osm_log)
         box = page16.locator('.mv-stage').bounding_box()
         page16.mouse.move(box['width'] / 2, box['height'] / 2)
         page16.mouse.down()
@@ -519,8 +532,8 @@ with sync_playwright() as pw:
         page16.mouse.up()
         wait_tiles(page16)
         d2 = page16.evaluate(MAP_DEBUG)
-        pan = carto_log[n0:]
-        assert pan and len(pan) <= 2 * len(d2['tiles']) and all('/'.join(TILE_KEY.search(u).groups()) in set(d2['tiles']) for u in pan), (len(pan), len(d2['tiles']))
+        pan = osm_log[n0:]
+        assert pan and len(pan) <= len(d2['tiles']) and all('/'.join(TILE_KEY.search(u).groups()) in set(d2['tiles']) for u in pan), (len(pan), len(d2['tiles']))
         print(f'        (siirto 144 px: {len(pan)} uutta tiilihakua)')
         # Syvä zoomaus katutasolle: tiilitaso vähintään 16, tutka venyy ja näkyy edelleen
         for _ in range(16):
@@ -528,7 +541,7 @@ with sync_playwright() as pw:
         wait_tiles(page16, 16)
         d3 = page16.evaluate(MAP_DEBUG)
         assert d3['km'] <= 0.6 and d3['z'] >= 16 and d3['ready'], {k: d3[k] for k in ('km', 'z', 'ready')}
-        assert any(TILE_KEY.search(u)[1] == str(d3['z']) for u in carto_log), 'katutason tiiliä ei haettu'
+        assert any(TILE_KEY.search(u)[1] == str(d3['z']) for u in osm_log), 'katutason tiiliä ei haettu'
         # Keskitä: GPS-sijaintiin, kun se on tiedossa
         page16.click('[data-mv="recenter"]')
         c = page16.evaluate("(() => { const s = document.querySelector('.mv-stage'); return window.__saaaly.map.unproject(s.clientWidth / 2, s.clientHeight / 2); })()")
@@ -546,18 +559,18 @@ with sync_playwright() as pw:
         assert not page16.evaluate(MAP_DEBUG)['gpsWatch'], 'sijainnin seuranta jatkui kartan sulkemisen jälkeen'
         real = [e for e in page16.errors if 'Failed to load resource' not in e]
         assert not real, real[:3]
-    check('kartta: karttatiilet vain näkyvälle alueelle CARTOlta, nimet tutkan päällä, tutkaennuste peittävä ja selitteen värinen, katutaso, GPS-piste ja Keskitä', t_map_tiles)
+    check('kartta: OpenStreetMapin tiilet vain näkyvälle alueelle, tummassa teemassa tummennettuina, kaupunkinimet sään päällä, tutkaennuste ja malliennuste selitteen värein, katutaso, GPS-piste ja Keskitä', t_map_tiles)
 
     def t_map_dark():
         page16.goto(BASE + '?demo=rain&at=2026-10-14T23:30:00%2B03:00')
         expect(page16.locator('.temp')).to_be_visible(timeout=15000)
         assert not page16.evaluate("document.body.classList.contains('light')"), 'yöllä pitäisi olla tumma teema'
         page16.click('.map-btn')
-        page16.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.lblShown; }", timeout=20000)
-        expect(page16.locator('.mv-attr')).to_contain_text('CARTO')
+        page16.wait_for_function("() => { const d = window.__saaaly.map.debug(); return d.tileOk > 0 && d.tileLoading === 0 && d.tileDark; }", timeout=20000)
+        expect(page16.locator('.mv-attr')).to_contain_text('OpenStreetMap')
         page16.keyboard.press('Escape')
         expect(page16.locator('#mapView')).to_be_hidden()
-    check('kartta: tummassa teemassa tummat karttatiilet (esimerkkitila tekee tiilet itse)', t_map_dark)
+    check('kartta: tummassa teemassa karttatiilet tummennetaan (esimerkkitila tekee tiilet itse)', t_map_dark)
     ctx16.close()
 
     # Ilman sijaintilupaa kartan avaaminen ei kysy sijaintia; Näytä sijaintini kysyy (ja kertoo, jos se on estetty)
@@ -585,8 +598,8 @@ with sync_playwright() as pw:
 
     # Karttatiilet eivät tule: oma pohjakartta jää, ei konsolivirheitä
     ctx18, page18 = new_page(browser)
-    carto_fail = []
-    ctx18.route(CARTO_RX, lambda r: (carto_fail.append(r.request.url), r.abort('failed')))
+    osm_fail = []
+    ctx18.route(OSM_RX, lambda r: (osm_fail.append(r.request.url), r.abort('failed')))
     def t_map_notiles():
         page18.goto(BASE)
         ready(page18)
@@ -594,14 +607,14 @@ with sync_playwright() as pw:
         page18.wait_for_function(RADAR_READY, timeout=20000)
         page18.wait_for_function("() => window.__saaaly.map.debug().tilesDown", timeout=15000)
         d = page18.evaluate(MAP_DEBUG)
-        assert d['base'] and d['tileOk'] == 0 and not d['lblShown'], d
-        n = len(carto_fail)
+        assert d['base'] and d['tileOk'] == 0 and not d['tileDark'], d
+        n = len(osm_fail)
         assert 6 <= n <= 12, f'{n} epäonnistunutta tiilihakua'
         assert page18.locator('.mv-marks .mv-label:not(.mv-here)').count() > 0, 'omat kaupunkinimet puuttuvat'
         expect(page18.locator('.mv-attr')).to_contain_text('Natural Earth')
         page18.click('[data-mv="zoom-in"]')
         page18.wait_for_timeout(300)
-        assert len(carto_fail) == n, 'tiiliä haettiin uudelleen, vaikka palvelu ei vastaa'
+        assert len(osm_fail) == n, 'tiiliä haettiin uudelleen, vaikka palvelu ei vastaa'
         # Pohjakartta on piirretty (maan väri näkyy)
         filled = page18.evaluate("(() => { const c = document.querySelector('.mv-base'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; return d[3] === 255; })()")
         assert filled
