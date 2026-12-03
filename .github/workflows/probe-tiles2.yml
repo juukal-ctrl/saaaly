@@ -1,0 +1,33 @@
+# Kertaluonteinen selvitys: avaimettomat karttatiilet (poistetaan selvityksen jälkeen).
+name: Selvitä karttatiilet 2
+on:
+  push:
+    branches: ['ccr-probe-tiles2']
+    paths: ['.github/workflows/probe-tiles2.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          mkdir -p out
+          i=0
+          for u in \
+            https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/10/582/296@2x.png \
+            https://tile.openstreetmap.org/10/582/296.png \
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/10/296/582" \
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/10/296/582" \
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/10/296/582" \
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/10/296/582" \
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/16/9480/18640" ; do
+            i=$((i+1))
+            echo "== $i $u"
+            curl -sS -m 20 -D - -o out/$i.png -H 'Origin: https://juukal-ctrl.github.io' -H 'Referer: https://juukal-ctrl.github.io/saaaly/' -A 'Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile' "$u" | grep -i -E '^(HTTP|content-type|access-control|cache-control)' || true
+            ls -la out/$i.png | awk '{print "koko", $5}'
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tiles
+          path: out
