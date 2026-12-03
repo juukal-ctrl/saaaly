@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.4.0)
+# SääÄly – AI Weather (versio 1.4.1)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -21,7 +21,7 @@ Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käänn
 | **Viikko** | Seitsemän päivää, viikon suunta ja sadepäivät otsikossa, viikonlopun yhteenveto. Päivän napautus avaa sen tunnit ja kertoo tarvittaessa siitepölyn ja UV:n. |
 | **Varmuus** | Ovatko säämallit samaa mieltä tänään ja huomenna. Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. **SääÄlyn osuvuus**: kuinka hyvin ennusteet ovat osuneet sääasemien havaintoihin (näkyy, kun vertailudataa on kaksi viikkoa). Lisäksi mallivertailu ja lähimmän sääaseman havainto. |
 
-Yläpalkin **paikkapilleri** avaa paikkapaneelin: haku, oma sijainti ja enintään kahdeksan **suosikkipaikkaa** (tähti tallentaa, talo merkitsee kodin), joista jokaisesta näkyy nykyinen lämpötila. Äsken katsottu paikka avautuu heti. **Tänään / Huomenna** vaihtaa kotisivun ja Tunnit-sivun huomiseen. **Kysy SääÄlyltä** avaa chatin, ja sen vieressä oleva **karttapainike** avaa koko näytön kartan: **Tutka** (yksi aikajana: havaittu sade 5 minuutin välein viimeiset 2 tuntia, tutkaennuste 5 minuutin välein 2 tuntia eteenpäin ja sen jälkeen säämallien sade-ennuste 48 tuntiin asti) ja **Pilvet** (pilvisyys seuraavan vuorokauden ajan). Kartta liikkuu sormella ja zoomautuu nipistämällä katutasolle asti; pohjana on OpenStreetMap-kartta (CARTO), jossa näkyvät tiet ja taajamat. Oma GPS-sijainti näkyy sinisenä pisteenä, jos olet sallinut sijainnin (tai painamalla **Näytä sijaintini**); sijaintia ei lähetetä minnekään. Valikosta (☰) löytyvät päivitys, sijainti, pukeutumisen kylmänsietokyky, päivitysväli, taustan animaatio, tiedot ja lisäasetukset.
+Yläpalkin **paikkapilleri** avaa paikkapaneelin: haku, oma sijainti ja enintään kahdeksan **suosikkipaikkaa** (tähti tallentaa, talo merkitsee kodin), joista jokaisesta näkyy nykyinen lämpötila. Äsken katsottu paikka avautuu heti. **Tänään / Huomenna** vaihtaa kotisivun ja Tunnit-sivun huomiseen. **Kysy SääÄlyltä** avaa chatin, ja sen vieressä oleva **karttapainike** avaa koko näytön kartan: **Tutka** (yksi aikajana: havaittu sade 5 minuutin välein viimeiset 2 tuntia, tutkaennuste 5 minuutin välein 2 tuntia eteenpäin ja sen jälkeen säämallien sade-ennuste 48 tuntiin asti) ja **Pilvet** (pilvisyys seuraavan vuorokauden ajan). Kartta liikkuu sormella ja zoomautuu nipistämällä katutasolle asti; pohjana on OpenStreetMap-kartta, jossa näkyvät tiet, taajamat ja kadut (yöllä tummennettuna). Oma GPS-sijainti näkyy sinisenä pisteenä, jos olet sallinut sijainnin (tai painamalla **Näytä sijaintini**); sijaintia ei lähetetä minnekään. Valikosta (☰) löytyvät päivitys, sijainti, pukeutumisen kylmänsietokyky, päivitysväli, taustan animaatio, tiedot ja lisäasetukset.
 
 ## Chatin vastausten lähde (Gemini-avain on valinnainen)
 
@@ -76,15 +76,15 @@ Sovellus ei käytä omaa palvelinta, mainoksia, analytiikkaa eikä seurantaa. Se
 | `opendata.fmi.fi` | Lähimmän sääaseman havainto (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
 | `raw.githubusercontent.com` | Viralliset varoitukset (valinnainen): repon haarassa `warnings-data` oleva peili Ilmatieteen laitoksen syötteestä. Ennusteiden osuvuus (valinnainen): haaran `validation-data` yhteenveto | Ei sijaintia: koko maan varoitukset ladataan ja oma alue valitaan laitteella |
 | `openwms.fmi.fi` | Tutkakartta Suomessa: Ilmatieteen laitoksen tutka 5 minuutin välein (vain kun avaat kartan) | Kartan näkyvä alue, ei tarkkaa sijaintia |
-| `a`–`d.basemaps.cartocdn.com` | Karttapohja: tiet, taajamat ja paikannimet (vain kun avaat kartan) | Kartan näkyvä alue tiilinä, ei tarkkaa sijaintia |
+| `tile.openstreetmap.org` | Karttapohja: tiet, taajamat ja kadut (vain kun avaat kartan) | Kartan näkyvä alue tiilinä, ei tarkkaa sijaintia |
 | `api.rainviewer.com`, `tilecache.rainviewer.com` | Tutkakartta Suomen ulkopuolella tai varalla (vain kun avaat kartan) | Kartan alue tiilinä (noin 150 km:n ruutuina), ei tarkkaa sijaintia |
 | `api.open-meteo.com` (monta pistettä) | Pilvi- ja sade-ennuste kartalla (vain kun avaat kartan) | Kartan alueen ruudukon pisteet |
 | `air-quality-api.open-meteo.com` | Ilmanlaatu, siitepöly ja UV (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
 | `generativelanguage.googleapis.com` | Gemini (valinnainen, vain jos lisäät avaimen) | Kysymys ja sovelluksen säädata |
 
-Paikka, asetukset ja välimuisti tallentuvat vain tämän laitteen selaimeen. Fontti (Inter Display, SIL Open Font License, `inter-OFL.txt`) ja kartan varapohja (Natural Earth, julkista aineistoa) tulevat sovelluksen mukana. Tarkka karttapohja haetaan kartan avautuessa CARTOlta (vain näkyvän alueen tiilet). Kartalla näkyvä oma GPS-sijainti piirretään vain laitteella eikä sitä lähetetä minnekään.
+Paikka, asetukset ja välimuisti tallentuvat vain tämän laitteen selaimeen. Fontti (Inter Display, SIL Open Font License, `inter-OFL.txt`) ja kartan varapohja (Natural Earth, julkista aineistoa) tulevat sovelluksen mukana. Tarkka karttapohja haetaan kartan avautuessa OpenStreetMapista (vain näkyvän alueen tiilet). Kartalla näkyvä oma GPS-sijainti piirretään vain laitteella eikä sitä lähetetä minnekään.
 
-Sääennusteet sekä ilmanlaatu ja siitepöly: Open-Meteo.com (CC BY 4.0; ilmanlaatu CAMS / Copernicus). Havainnot ja varoitukset: Ilmatieteen laitos (CC BY 4.0). Tutkaennuste: MET Norway. Tutkakartta: Ilmatieteen laitos (CC BY 4.0) ja RainViewer (henkilökohtainen käyttö, lähdemaininta kartalla). Pohjakartta: © OpenStreetMap-tekijät (ODbL) © CARTO; varalla Natural Earth. Paikkahaku: Open-Meteo / GeoNames. Paikannimet: BigDataCloud ja © OpenStreetMap-tekijät.
+Sääennusteet sekä ilmanlaatu ja siitepöly: Open-Meteo.com (CC BY 4.0; ilmanlaatu CAMS / Copernicus). Havainnot ja varoitukset: Ilmatieteen laitos (CC BY 4.0). Tutkaennuste: MET Norway. Tutkakartta: Ilmatieteen laitos (CC BY 4.0) ja RainViewer (henkilökohtainen käyttö, lähdemaininta kartalla). Pohjakartta: © OpenStreetMap-tekijät (ODbL); varalla Natural Earth. Paikkahaku: Open-Meteo / GeoNames. Paikannimet: BigDataCloud ja © OpenStreetMap-tekijät.
 
 ## Käyttöehdot ja lisenssit
 
@@ -100,7 +100,7 @@ SääÄly on maksuton, mainokseton henkilökohtainen sovellus, ja nykyiset läht
 | BigDataCloud (paikan nimi sijainnista) | Ilmainen selainrajapinta laitteen omalle sijainnille | – | Tarkistettava tai vaihdettava |
 | Nominatim / OpenStreetMap (varalla) | Kohtuullinen käyttö (enintään 1 kutsu/s), ODbL | Maininta "© OpenStreetMap-tekijät" | Oma palvelin tai kaupallinen palvelu |
 | Gemini (valinnainen) | Käyttäjän oma avain ja Googlen ehdot | – | Sovelluksen oma sopimus Googlen kanssa |
-| CARTO (karttapohja, OpenStreetMap-aineisto) | Ilmainen ei-kaupalliseen käyttöön kohtuullisilla määrillä; aineisto ODbL | Maininta "© OpenStreetMap-tekijät © CARTO" kartalla | CARTOn maksullinen palvelu tai oma tiilipalvelin |
+| OpenStreetMap (karttapohjan tiilet, tile.openstreetmap.org) | Tiilipalvelun käyttöehdot: kevyt käyttö, lähdemaininta, ei massalatausta tai ennakkoon hakemista; aineisto ODbL | Maininta "© OpenStreetMap-tekijät" kartalla | Oma tiilipalvelin tai kaupallinen tiilipalvelu |
 | Natural Earth (varapohjakartta), Inter (fontti) | Public domain; SIL Open Font License | Fontin lisenssi mukana (`inter-OFL.txt`) | Sama |
 
 ## Ennusteiden osuvuuden mittaus (GitHub Actions)
@@ -148,7 +148,7 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (376 kpl)
+node --test tests/*.test.js            # yksikkötestit (377 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
 python3 tools/e2e.py                   # selaintestit (65 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta

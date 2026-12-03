@@ -9185,38 +9185,19 @@ async function syntheticRadarPng({ bbox, w, h, tMs, scenario = 'mixed', anchorMs
 
 // ---------- Karttatiilet ilman verkkoa (esimerkkitila ja testit) ----------
 
-const TILE_STYLES = {
-  light: { land: [242, 239, 233, 255], water: [196, 220, 232, 255], road: [255, 255, 255, 255], major: [250, 213, 160, 255], park: [214, 232, 200, 255], text: [92, 92, 104, 255], halo: [255, 255, 255, 235] },
-  dark: { land: [38, 38, 42, 255], water: [20, 22, 28, 255], road: [62, 62, 68, 255], major: [86, 86, 92, 255], park: [34, 44, 38, 255], text: [200, 200, 206, 255], halo: [20, 20, 24, 220] },
-};
+// OpenStreetMapin vakiotyylin sävyt (maa, vesi, tiet, pääväylät, puistot, nimet ja niiden reunus)
+const TILE_PALETTE = [[0, 0, 0, 0], [242, 239, 233, 255], [170, 211, 223, 255], [255, 255, 255, 255], [252, 214, 164, 255], [200, 250, 204, 255], [60, 60, 70, 255], [255, 255, 255, 255]];
 
 /**
- * Keksitty karttatiili CARTOn osoitteelle (…/{z}/{x}/{y}[@2x].png): pohja (maa, järviä, puistoja ja tieverkko, joka
- * tihenee lähennettäessä) tai pelkät nimet (läpinäkyvä, muutama "nimi" palkkeina). Sama tiili saa aina saman kuvan.
+ * Keksitty karttatiili OpenStreetMapin osoitteelle (…/{z}/{x}/{y}.png, 256 px): maa, järviä, puistoja, tieverkko, joka
+ * tihenee lähennettäessä, ja muutama "nimi" palkkeina (nimet ovat tiilessä kuten oikeassakin). Sama tiili = sama kuva.
  */
-async function syntheticTilePng({ z, x, y, size = 256, dark = false, labels = false }) {
-  const c = TILE_STYLES[dark ? 'dark' : 'light'];
+async function syntheticTilePng({ z, x, y, size = 256 }) {
   const n = 2 ** z;
   const idx = new Uint8Array(size * size);
-  if (labels) {
-    const r = rng(((z * 73856093) ^ (x * 19349663) ^ (y * 83492791)) >>> 0);
-    const k = size / 256;
-    for (let m = 0; m < 3; m++) {
-      const lx = Math.floor((16 + r() * 150) * k);
-      const ly = Math.floor((24 + r() * 200) * k);
-      const lw = Math.floor((36 + r() * 50) * k);
-      const lh = Math.max(3, Math.floor(7 * k));
-      for (let yy = ly - 2; yy < ly + lh + 2; yy++) for (let xx = lx - 2; xx < lx + lw + 2; xx++) {
-        if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
-        const inner = xx >= lx && xx < lx + lw && yy >= ly && yy < ly + lh;
-        idx[yy * size + xx] = inner ? 2 : Math.max(idx[yy * size + xx], 1);
-      }
-    }
-    return encodePng(size, size, idx, [[0, 0, 0, 0], c.halo, c.text]);
-  }
   const g = 3 * 2 ** Math.min(z, 15); // teitä kolme tiiltä kohti, tasolta 15 eteenpäin tiet vain levenevät
   const pxPer = (size * n) / g; // kuvapisteitä teiden välillä
-  const wide = Math.max(1, size / 256) * 1.2;
+  const wide = 1.2;
   for (let py = 0; py < size; py++) {
     const wy = (y + (py + 0.5) / size) / n;
     const gy = wy * g;
@@ -9233,7 +9214,17 @@ async function syntheticTilePng({ z, x, y, size = 256, dark = false, labels = fa
       idx[py * size + px] = v;
     }
   }
-  return encodePng(size, size, idx, [[0, 0, 0, 0], c.land, c.water, c.road, c.major, c.park]);
+  const r = rng(((z * 73856093) ^ (x * 19349663) ^ (y * 83492791)) >>> 0);
+  for (let m = 0; m < 3; m++) {
+    const lx = Math.floor(16 + r() * 150);
+    const ly = Math.floor(24 + r() * 200);
+    const lw = Math.floor(30 + r() * 40);
+    for (let yy = ly - 2; yy < ly + 8; yy++) for (let xx = lx - 2; xx < lx + lw + 2; xx++) {
+      if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+      idx[yy * size + xx] = xx >= lx && xx < lx + lw && yy >= ly && yy < ly + 6 ? 6 : 7;
+    }
+  }
+  return encodePng(size, size, idx, TILE_PALETTE);
 }
 
 /** Suosikkien nykysää (Open-Meteon current-muoto, monta pistettä = taulukko) samasta esimerkkisäästä kuin ennuste. */
@@ -9574,11 +9565,10 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       return new Response(await syntheticRadarPng({ bbox, w, h, tMs: t, scenario, anchorMs: now }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'api.rainviewer.com') return json(syntheticRadarMaps(nowMs ?? Date.now()));
-    if (/^[a-d]\.basemaps\.cartocdn\.com$/.test(url.hostname)) {
-      const m = /\/(dark_|rastertiles\/voyager_)(nolabels|only_labels)\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/.exec(url.pathname);
+    if (url.hostname === 'tile.openstreetmap.org') {
+      const m = /^\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
       if (!m) return new Response('ei tiiltä', { status: 404, headers: { 'content-type': 'text/plain' } });
-      const png = await syntheticTilePng({ z: +m[3], x: +m[4], y: +m[5], size: m[6] ? 512 : 256, dark: m[1] === 'dark_', labels: m[2] === 'only_labels' });
-      return new Response(png, { headers: { 'content-type': 'image/png' } });
+      return new Response(await syntheticTilePng({ z: +m[1], x: +m[2], y: +m[3] }), { headers: { 'content-type': 'image/png' } });
     }
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
     if (url.hostname === 'api.open-meteo.com') {
@@ -11201,8 +11191,10 @@ return { FACES, mod, relPos, shortestStep, settleTarget, velocity, createCube, c
 // ---- geomap.js ----
 __m['geomap'] = (() => {
 // geomap.js: kartan laskenta ilman DOMia. Web Mercator -projektio (sama kuin karttatiilissä), näkymä ja tiilet,
-// karttatiilien osoitteet (CARTO, OpenStreetMap-aineisto), sovelluksen oman pohjakartan purku ja piirto kankaalle,
+// karttatiilien osoitteet (OpenStreetMapin vakiotyyli), sovelluksen oman pohjakartan purku ja piirto kankaalle,
 // ennusteruudukko (Open-Meteo: monta pistettä yhdellä haulla) ja värit.
+
+const { FMI_COLORS } = __m['radar'];
 
 const TILE = 256;
 const D2R = Math.PI / 180;
@@ -11295,22 +11287,21 @@ function tilesFor(view, z) {
   return out;
 }
 
-// ---------- Karttatiilet (CARTO: Voyager päivällä, Dark Matter tummassa teemassa) ----------
+// ---------- Karttatiilet (OpenStreetMapin vakiotyyli, nimet kuvassa) ----------
 
-// Neljä rinnakkaista palvelinta; tiili valitsee aina saman (selaimen välimuisti osuu). Nimet kirjoitettu auki, jotta
-// tools/build.mjs:n CSP-lista ja tests/deploy.test.js löytävät ne.
-const CARTO_HOSTS = ['https://a.basemaps.cartocdn.com', 'https://b.basemaps.cartocdn.com', 'https://c.basemaps.cartocdn.com', 'https://d.basemaps.cartocdn.com'];
-const BASE_ZMAX = 18; // tätä tarkempaa tasoa ei haeta, vaan tiiliä venytetään
+// Yksi palvelin (OpenStreetMap pyytää olemaan käyttämättä vanhoja a–c-aliverkkotunnuksia). Käyttöehdot: näkyvä
+// lähdemaininta, ei ennakkohakuja eikä massalatausta; selain lähettää Refererin itse.
+const OSM_TILES = 'https://tile.openstreetmap.org';
+const BASE_ZMAX = 19; // tätä tarkempaa tasoa ei haeta, vaan tiiliä venytetään
 
-/** Pohjakartan tiilitaso: lähin kokonainen taso (tiili näkyy 0,71–1,41-kertaisena). */
+/** Pohjakartan tiilitaso: lähin kokonainen taso (256 px:n tiili näkyy 0,71–1,41-kertaisena). */
 function baseZoom(view, max = BASE_ZMAX) {
   return clamp(Math.round(Math.log2(view.scale / TILE)), 1, max);
 }
 
-/** Karttatiilen osoite: pohja ilman nimiä tai pelkät nimet (piirretään sään päälle). retina = 512 px:n tiili. */
-function baseTileUrl(t, { dark = false, labels = false, retina = true } = {}) {
-  const style = dark ? (labels ? 'dark_only_labels' : 'dark_nolabels') : labels ? 'rastertiles/voyager_only_labels' : 'rastertiles/voyager_nolabels';
-  return `${CARTO_HOSTS[(t.x + t.y) % 4]}/${style}/${t.z}/${t.x}/${t.y}${retina ? '@2x' : ''}.png`;
+/** Karttatiilen osoite (256 px PNG). */
+function baseTileUrl(t) {
+  return `${OSM_TILES}/${t.z}/${t.x}/${t.y}.png`;
 }
 
 /** RainViewerin tiili: 256 px, värimaailma Universal Blue (2) ja pehmennys; lumi samoilla väreillä kuin sade (1_0), jotta se näkyy vaalealla kartalla. */
@@ -11557,33 +11548,30 @@ function cloudColor(v, dark) {
   return dark ? [226, 228, 246, 0.1 + 0.55 * t] : [104, 110, 146, 0.1 + 0.5 * t];
 }
 
-/** Sade mm/h -> väri; snowShare 0..1 sävyttää lumen turkoosiksi (vaalea kartta) tai valkeaksi (tumma kartta). */
-function precipColor(mm, snowShare = 0, dark = false) {
-  if (!(mm >= 0.03)) return null;
-  const fadeIn = smooth(0.03, 0.3, mm); // pehmeä reuna: ei portaita heikon sateen rajalla
-  const t = smooth(0.08, 6, Math.log1p(mm * 2) * 1.35);
-  const stops = [
-    [0, [128, 182, 255, 0.42]],
-    [0.4, [72, 122, 246, 0.62]],
-    [0.75, [66, 62, 214, 0.76]],
-    [1, [152, 52, 206, 0.86]],
-  ];
-  let c = stops[stops.length - 1][1];
-  for (let i = 1; i < stops.length; i++) {
-    if (t <= stops[i][0]) {
-      const [t0, c0] = stops[i - 1];
-      const [t1, c1] = stops[i];
-      const k = (t - t0) / (t1 - t0 || 1);
-      c = c0.map((v, j) => v + (c1[j] - v) * k);
-      break;
-    }
-  }
-  if (snowShare > 0) {
-    const s = clamp(snowShare, 0, 1);
-    const to = dark ? [214, 238, 255] : [38, 172, 206];
-    c = [c[0] + (to[0] - c[0]) * s, c[1] + (to[1] - c[1]) * s, c[2] + (to[2] - c[2]) * s, c[3]];
-  }
-  return [c[0], c[1], c[2], c[3] * fadeIn];
+// Sateen värit samoina portaina kuin tutkassa (Ilmatieteen laitoksen selite), jotta tutka, tutkaennuste ja malliennuste
+// näyttävät samalta. Rajat mm/h: tihku 0,1–0,3, heikko 0,3–1,5, kohtalainen 1,5–6, runsas 6–20, rankka yli 20.
+const PRECIP_STEPS = [0.1, 0.3, 0.7, 1.5, 3, 6, 10, 20, 40];
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const RAIN_RGB = FMI_COLORS.slice(0, PRECIP_STEPS.length).map(hex);
+// Lumi: samat portaat jäänsinisestä tummaan violettiin (erottuu sateesta, näkyy vaalealla ja tummalla kartalla).
+const SNOW_RGB = ['#D8ECFF', '#B4D7FF', '#8CBBFF', '#6A9CF5', '#5079E6', '#3F59CF', '#3A3FB4', '#3B2A94', '#3A1F74'].map(hex);
+
+/** Sateen porras: −1 = alle 0,1 mm/h (ei väriä), muuten 0..8. */
+function precipBand(mm) {
+  let k = -1;
+  while (k + 1 < PRECIP_STEPS.length && mm >= PRECIP_STEPS[k + 1]) k++;
+  return k;
+}
+
+/**
+ * Sade mm/h -> [r, g, b, 1] tai null: täysi värisävy portaittain (ei pehmeää reunaa), lumi omilla väreillään, kun
+ * lumen osuus snowShare on vähintään puolet. Peittävyys säädetään piirrettäessä (sama kuin tutkalla).
+ */
+function precipColor(mm, snowShare = 0) {
+  const k = precipBand(mm);
+  if (k < 0) return null;
+  const c = (snowShare >= 0.5 ? SNOW_RGB : RAIN_RGB)[k];
+  return [c[0], c[1], c[2], 1];
 }
 
 /**
@@ -11613,14 +11601,15 @@ function paintField(img, view, step, sample) {
   return img;
 }
 
-/** Ruudukon reunoilla kenttä häivytetään (ei kovaa reunaa). Palauttaa kertoimen 0..1. */
-function edgeFade(grid, lon, lat) {
+/** Ruudukon reunalla kenttä häivytetään width ruudun matkalla (0 = kova reuna). Palauttaa kertoimen 0..1. */
+function edgeFade(grid, lon, lat, width = 0.7) {
   const fx = (lon - grid.w) / grid.dLon;
   const fy = (grid.n - lat) / grid.dLat;
   const d = Math.min(fx, fy, grid.cols - 1 - fx, grid.rows - 1 - fy);
-  return clamp(d / 0.7, 0, 1);
+  if (!(width > 0)) return d >= 0 ? 1 : 0;
+  return clamp(d / width, 0, 1);
 }
-return { TILE, KM_MIN, KM_MAX, merc, unmerc, viewFrom, makeView, project, unproject, viewBounds, panView, zoomView, resizeView, tileZoom, tilesFor, CARTO_HOSTS, BASE_ZMAX, baseZoom, baseTileUrl, radarTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade };
+return { TILE, KM_MIN, KM_MAX, merc, unmerc, viewFrom, makeView, project, unproject, viewBounds, panView, zoomView, resizeView, tileZoom, tilesFor, OSM_TILES, BASE_ZMAX, baseZoom, baseTileUrl, radarTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, PRECIP_STEPS, RAIN_RGB, SNOW_RGB, precipBand, precipColor, paintField, edgeFade };
 })();
 
 // ---- basetiles.js ----
@@ -11778,9 +11767,10 @@ return { createTileStore };
 
 // ---- mapview.js ----
 __m['mapview'] = (() => {
-// mapview.js: koko näytön kartta, välilehdet Tutka ja Pilvet. Pohjakartta on CARTOn karttatiilet (OpenStreetMap-aineisto,
-// katutasolle asti): pohja sään alla ja paikannimet sään päällä. Sovelluksen oma pohjakartta (Natural Earth) piirtyy heti
-// ja jää käyttöön, jos tiilet eivät tule. Tiilistä palvelu näkee katsotun alueen (kuten tutkapalvelu), ei sijaintia.
+// mapview.js: koko näytön kartta, välilehdet Tutka ja Pilvet. Pohjakartta on OpenStreetMapin karttatiilet (katutasolle
+// asti) sään alla; sovelluksen omat kaupunkinimet ja oma paikka piirretään sään päälle. Sovelluksen oma pohjakartta
+// (Natural Earth) piirtyy heti ja jää käyttöön, jos tiilet eivät tule. Tiilistä palvelu näkee katsotun alueen (kuten
+// tutkapalvelu), ei sijaintia. Tummassa teemassa tiilet tummennetaan suodattimella.
 // Oma GPS-sijainti näkyy sinisenä pisteenä tarkkuusympyröineen vain, kun lupa on jo annettu (tai paikka on GPS-paikka)
 // tai käyttäjä painaa "Näytä sijaintini". Sijaintia ei lähetetä minnekään, se vain piirretään.
 // Tutka on yksi aikajana: havainnot 2 h (Ilmatieteen laitos 5 min välein, muualla RainViewer 10 min välein), oma
@@ -11788,7 +11778,7 @@ __m['mapview'] = (() => {
 // (Open-Meteo: 15 min välein lähitunneille, sitten tunneittain). Pilvet näyttää pilvisyyden ja sateen seuraavan vuorokauden.
 // Kartta liikkuu sormella, zoomautuu nipistämällä, kaksoisnapautuksella ja painikkeilla. Esimerkkitilassa sää on keksittyä.
 
-const { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, baseZoom, baseTileUrl, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } = __m['geomap'];
+const { makeView, panView, zoomView, resizeView, project, unproject, tileZoom, tilesFor, radarTileUrl, baseZoom, baseTileUrl, PRECIP_STEPS, RAIN_RGB, SNOW_RGB, pickFrames, decodeBasemap, pickBasemap, drawBasemap, placeLabels, makeGrid, gridCovers, gridUrl, parseGrid, sampleGrid, cloudColor, precipColor, paintField, edgeFade, viewFrom } = __m['geomap'];
 const { radarSource, probeLatest, frameBox, boxFits, fmiUrl, isImage, kmPerPx, radarAlpha, stripNoData, rainField, premultiply, crispen, motionVectors, motionField, nextDisplacement, advect, buildTimeline, nearestStep, stepLabel, NC_STEP, NC_HORIZON, M15_HOURS, MODEL_HOURS } = __m['radar'];
 const { partsIn, localNow, escapeHtml: esc } = __m['util'];
 const { createTileStore } = __m['basetiles'];
@@ -11811,6 +11801,8 @@ const M15_STEPS = (M15_HOURS + 2) * 4; // 15 minuutin askeleet haussa (8 h)
 const NC_CELL = 4; // liikekentän solu kuvapisteinä
 const NC_AGES = [0, 10, 20, 30]; // tutkaennusteen lähtökuvat: uusin ja 10, 20 ja 30 min vanhemmat
 const TILE_FADE = 180; // ms: karttatiili häivytetään oman pohjakartan päälle
+// Tummassa teemassa OpenStreetMapin vaalea kartta käännetään tummaksi ja sävytetään sovelluksen violetin mukaan.
+const TILE_DARK = 'invert(1) hue-rotate(195deg) brightness(0.82) contrast(0.88) saturate(0.55)';
 const GPS_KM = 2; // "Näytä sijaintini" lähentää näin leveään näkymään (kadut näkyvät)
 const EARTH_M = 40075017;
 
@@ -11820,6 +11812,13 @@ const PALETTE = {
 };
 
 const KIND_NAME = { obs: 'Havainto', nowcast: 'Tutkaennuste', model: 'Malliennuste' };
+
+const rgb = (c) => `rgb(${c.join(',')})`;
+const fmtMm = (v) => String(v).replace('.', ',');
+/** Malliennusteen selite: sateen portaat mm/h (samat värit kuin tutkassa) ja lumen värit. */
+const MODEL_LEGEND =
+  `<span class="lg-bands">${PRECIP_STEPS.map((v, i) => `<b><i style="background:${rgb(RAIN_RGB[i])}"></i>${fmtMm(v)}</b>`).join('')}</span>` +
+  `<span class="lg-unit">mm/h</span><span class="lg-snow"><i class="snowbar" style="background:linear-gradient(90deg,${SNOW_RGB.map(rgb).join(',')})"></i>lumi</span>`;
 
 function withTimeout(fetchFn, url, ms) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -11855,7 +11854,6 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
   const stage = $('.mv-stage');
   const baseCv = $('.mv-base');
   const wxCv = $('.mv-wx');
-  const lblCv = $('.mv-lbl');
   const marks = $('.mv-marks');
   const statusEl = $('.mv-status');
   const timeEl = $('.mv-time');
@@ -11902,7 +11900,6 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     statusErr: false,
     // Karttatiilet
     tilesOn: false, // haetaanko tiiliä (false: palvelu poissa, käytössä oma pohjakartta)
-    lblShown: false, // näkyvätkö tiilien paikannimet (silloin omia kaupunkinimiä ei piirretä)
     // GPS
     gps: null, // { lat, lon, acc (m) }
     gpsWatch: null,
@@ -11925,7 +11922,9 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
   const dark = () => !document.body.classList.contains('light');
   const place = () => getPlace() || { lat: 60.17, lon: 24.94 };
   const lite = () => (globalThis.navigator?.hardwareConcurrency || 8) <= 4 || (globalThis.navigator?.deviceMemory || 8) <= 2;
-  const store = createTileStore({ fetchFn: (url, opts) => fetchFn(url, opts), onLoad: () => queueTiles(), onFail: () => queueTiles(), keep: lite() ? 44 : 64, now: pnow }); // @2x-tiili 512×512 vie dekoodattuna noin 1 Mt; näkyviä tiiliä ei poisteta rajasta riippumatta
+  // 256 px:n tiili vie dekoodattuna noin 0,25 Mt; näkyviä tiiliä ei poisteta rajasta riippumatta. OpenStreetMapin käyttöehtojen
+  // hengessä enintään 4 hakua kerrallaan (eleen aikana ei uusia hakuja: näkymä päivittyy vasta, kun sormi irtoaa).
+  const store = createTileStore({ fetchFn: (url, opts) => fetchFn(url, opts), onLoad: () => queueTiles(), onFail: () => queueTiles(), keep: lite() ? 64 : 96, maxLoads: 4, now: pnow });
 
   // ---------- Piirto ----------
 
@@ -11933,7 +11932,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     const w = Math.max(1, stage.clientWidth);
     const h = Math.max(1, stage.clientHeight);
     S.dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-    for (const cv of [baseCv, wxCv, lblCv]) {
+    for (const cv of [baseCv, wxCv]) {
       cv.width = Math.round(w * S.dpr);
       cv.height = Math.round(h * S.dpr);
     }
@@ -11942,8 +11941,18 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
 
   // ---------- Karttatiilet ----------
 
-  const retina = () => S.dpr >= 1.5;
-  const tileUrl = (t, labels) => baseTileUrl(t, { dark: dark(), labels, retina: retina() });
+  const tileUrl = (t) => baseTileUrl(t);
+  let filterOk = null;
+  const tileFilterOk = () => {
+    if (filterOk == null) {
+      try {
+        filterOk = typeof document.createElement('canvas').getContext('2d')?.filter === 'string';
+      } catch {
+        filterOk = false;
+      }
+    }
+    return filterOk;
+  };
 
   /** Näkyvät tiilet keskeltä ulospäin (keskikohta valmistuu ensin). */
   function visibleTiles() {
@@ -11960,22 +11969,44 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
       .sort((a, b) => a.d - b.d);
   }
 
-  /** Haetaan vain näkymän tiilet: ensin pohja, sitten nimet. Vanhan näkymän haut perutaan (basetiles.js). */
+  /** Haetaan vain näkymän tiilet. Vanhan näkymän haut perutaan (basetiles.js); ennakkohakuja ei tehdä. */
   function wantTilesBase() {
     if (!S.open || !S.view) return;
-    const ts = visibleTiles();
     const was = S.tilesOn;
-    S.tilesOn = store.want([...ts.map((t) => tileUrl(t, false)), ...ts.map((t) => tileUrl(t, true))]);
+    S.tilesOn = store.want(visibleTiles().map(tileUrl));
     if (was !== S.tilesOn) updateAttr();
   }
 
+  /**
+   * Piirrettävä kuva tiilestä: tummassa teemassa suodatettu kopio (tehdään kerran tiiltä kohti ja pidetään tiilen mukana),
+   * jos selain tukee kankaan suodattimia; muuten tiili sellaisenaan.
+   */
+  function tilePic(e) {
+    if (!dark() || !tileFilterOk()) return e.img;
+    if (!e.dark) {
+      const c = document.createElement('canvas');
+      c.width = e.img.width;
+      c.height = e.img.height;
+      const x = c.getContext('2d');
+      x.filter = TILE_DARK;
+      x.drawImage(e.img, 0, 0);
+      // Mustat kohdat sovelluksen tummansiniseksi (sama sävy kuin oman pohjakartan meri).
+      x.filter = 'none';
+      x.globalCompositeOperation = 'screen';
+      x.fillStyle = 'rgba(30, 26, 84, 0.75)';
+      x.fillRect(0, 0, c.width, c.height);
+      e.dark = c;
+    }
+    return e.dark;
+  }
+
   /** Valmis tiili (exact) tai sen lähin karkeampi taso: lähennettäessä venytetty vanha tiili, kunnes tarkka tulee. */
-  function tileImage(t, labels, exact) {
-    const e = exact ? store.get(tileUrl(t, labels)) : null;
+  function tileImage(t, exact) {
+    const e = exact ? store.get(tileUrl(t)) : null;
     if (e) return { e, sx: 0, sy: 0, sw: e.img.width, sh: e.img.height };
     if (exact) return null;
     for (let k = 1; k <= 4 && t.z - k >= 1; k++) {
-      const p = store.peek(tileUrl({ z: t.z - k, x: t.x >> k, y: t.y >> k }, labels));
+      const p = store.peek(tileUrl({ z: t.z - k, x: t.x >> k, y: t.y >> k }));
       if (!p) continue;
       const f = 2 ** k;
       const sw = p.img.width / f;
@@ -11986,17 +12017,17 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
   }
 
   /** Piirtää tiilet; palauttaa { any, fading }: jokin tiili näkyi, häivytys on kesken. */
-  function drawTiles(ctx, labels) {
+  function drawTiles(ctx) {
     const out = { any: false, fading: false };
     if (!S.tilesOn) return out;
     const t1 = pnow();
     for (const t of visibleTiles()) {
-      const exact = tileImage(t, labels, true);
+      const exact = tileImage(t, true);
       const a = exact ? Math.min(1, (t1 - exact.e.at) / TILE_FADE) : 0;
       if (a < 1) {
-        const old = tileImage(t, labels, false);
+        const old = tileImage(t, false);
         if (old) {
-          ctx.drawImage(old.e.img, old.sx, old.sy, old.sw, old.sh, t.px, t.py, t.size, t.size);
+          ctx.drawImage(tilePic(old.e), old.sx, old.sy, old.sw, old.sh, t.px, t.py, t.size, t.size);
           out.any = true;
         }
       }
@@ -12004,7 +12035,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
       out.any = true;
       if (a < 1) out.fading = true;
       ctx.globalAlpha = Math.max(0.01, a);
-      ctx.drawImage(exact.e.img, t.px, t.py, t.size, t.size);
+      ctx.drawImage(tilePic(exact.e), t.px, t.py, t.size, t.size);
       ctx.globalAlpha = 1;
     }
     return out;
@@ -12017,24 +12048,11 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     ctx.imageSmoothingEnabled = true;
     const t1 = pnow();
     const full = S.tilesOn && visibleTiles().every((t) => {
-      const e = store.peek(tileUrl(t, false));
+      const e = store.peek(tileUrl(t));
       return e && t1 - e.at >= TILE_FADE;
     });
     if (!full) drawBasemap(ctx, S.view, S.maps[S.mapName] || null, PALETTE[dark() ? 'dark' : 'light']);
-    if (drawTiles(ctx, false).fading) queueTiles();
-  }
-
-  /** Paikannimet sään päällä (oma kerros), jotta kaupungit ja tiet tunnistaa myös sateen alta. Palauttaa true, jos näkyvyys muuttui. */
-  function drawLabels() {
-    const ctx = lblCv.getContext('2d');
-    ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    ctx.clearRect(0, 0, S.view.w, S.view.h);
-    ctx.imageSmoothingEnabled = true;
-    const r = drawTiles(ctx, true);
-    if (r.fading) queueTiles();
-    if (r.any === S.lblShown) return false;
-    S.lblShown = r.any;
-    return true;
+    if (drawTiles(ctx).fading) queueTiles();
   }
 
   function queueTiles() {
@@ -12042,9 +12060,8 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     tileRaf = requestAnimationFrame(() => {
       tileRaf = 0;
       if (!S.open || !S.view) return;
-      S.tilesOn = S.tilesOn && !store.down; // palvelu ei vastaa: oma pohjakartta ja kaupunkinimet
+      S.tilesOn = S.tilesOn && !store.down; // palvelu ei vastaa: oma pohjakartta
       drawBase();
-      if (drawLabels()) drawMarks();
       updateAttr();
     });
   }
@@ -12058,8 +12075,8 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
       .map((q) => $(q)?.getBoundingClientRect())
       .filter((r) => r && r.width)
       .map((r) => ({ x0: r.left - sr.left - 4, y0: r.top - sr.top - 4, x1: r.right - sr.left + 4, y1: r.bottom - sr.top + 4 }));
-    // Kun karttatiilien nimet näkyvät, omia kaupunkinimiä ei piirretä (ei samaa nimeä kahdesti). Oma paikka näkyy aina.
-    const labels = S.lblShown ? [] : placeLabels(S.view, cities, { skip: me, skipW: p.name ? p.name.length * 7.4 + 26 : 0, avoid });
+    // Kaupunkinimet sään päällä: karttatiilien omat nimet jäävät tutkan alle.
+    const labels = placeLabels(S.view, cities, { skip: me, skipW: p.name ? p.name.length * 7.4 + 26 : 0, avoid });
     const own = p.name ? `<span class="mv-label mv-here" style="left:${(me[0] + 12).toFixed(1)}px;top:${me[1].toFixed(1)}px">${esc(p.name)}</span>` : '';
     marks.innerHTML =
       labels.map((l) => `<span class="mv-label" style="left:${l.x.toFixed(1)}px;top:${l.y.toFixed(1)}px">${esc(l.name)}</span>`).join('') +
@@ -12079,8 +12096,13 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     return `${ring}<i class="mv-gps" style="${pos}"></i>`;
   }
 
+  /**
+   * Kenttä pieneen kankaaseen: arvo interpoloidaan jokaiseen kuvapisteeseen ja vasta sitten luokitellaan väriksi, joten
+   * portaiden rajat ovat sileitä käyriä eivätkä ruudukon neliöitä. 2 px välein (pienellä näkymällä 1 px), piirretään ilman
+   * pehmennystä, jotta rajat pysyvät terävinä.
+   */
   function fieldLayer(sample) {
-    const step = 4;
+    const step = S.view.w * S.view.h <= 160000 ? 1 : 2;
     const W = Math.ceil(S.view.w / step);
     const H = Math.ceil(S.view.h / step);
     off.width = W;
@@ -12089,8 +12111,18 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     const img = octx.createImageData(W, H);
     paintField(img, S.view, step, sample);
     octx.putImageData(img, 0, 0);
-    return off;
+    return { cv: off, w: W * step, h: H * step };
   }
+
+  function drawField(ctx, layer) {
+    const smooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(layer.cv, 0, 0, layer.w, layer.h);
+    ctx.imageSmoothingEnabled = smooth;
+  }
+
+  /** Lumen osuus sateesta (lumi cm -> vesi mm noin 0,7). */
+  const snowShare = (mm, sn) => (mm > 0 ? Math.min(1, (sn * 0.7) / Math.max(mm, 0.01)) : 0);
 
   /** Kuva (tutkakuva tai laskettu ennuste), jonka alue on maailmakoordinaateissa, näkymään. */
   function drawBox(ctx, img, box) {
@@ -12130,16 +12162,14 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     return {
       draw: (ctx) => {
         const g = S.grid;
-        const darkMode = dark();
+        // Samat portaat ja värit kuin tutkassa, täysi värisävy; peittävyys (radarAlpha) tulee piirrosta kuten tutkalla.
+        // Ruudukon reunalla kova raja (ruudukko on näkymää laajempi, joten reuna on yleensä näkymän ulkopuolella).
         const layer = fieldLayer((lon, lat) => {
-          const fade = edgeFade(g, lon, lat);
-          if (!(fade > 0)) return null;
+          if (!edgeFade(g, lon, lat, 0)) return null;
           const mm = sampleGrid(g, fld.p, lon, lat) * fld.mul;
-          const sn = sampleGrid(g, fld.s, lon, lat) * fld.mul;
-          const c = precipColor(mm, mm > 0 ? Math.min(1, (sn * 0.7) / Math.max(mm, 0.01)) : 0, darkMode);
-          return c ? [c[0], c[1], c[2], c[3] * fade] : null;
+          return precipColor(mm, snowShare(mm, sampleGrid(g, fld.s, lon, lat) * fld.mul));
         });
-        ctx.drawImage(layer, 0, 0, S.view.w, S.view.h);
+        drawField(ctx, layer);
       },
     };
   }
@@ -12179,18 +12209,18 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     const k = S.hour;
     const g = S.grid;
     const darkMode = dark();
+    const pa = radarAlpha(S.view.km);
+    // Pilvet harsona (pehmeä reuna), sade päällä samoin portain ja värein kuin Tutka-välilehdellä.
     const layer = fieldLayer((lon, lat) => {
       const fade = edgeFade(g, lon, lat);
       if (!(fade > 0)) return null;
-      const cl = cloudColor(sampleGrid(g, d.cloud[k], lon, lat), darkMode);
       const mm = sampleGrid(g, d.precip[k], lon, lat);
-      const sn = sampleGrid(g, d.snow[k], lon, lat);
-      const pr = precipColor(mm, mm > 0 ? Math.min(1, (sn * 0.7) / Math.max(mm, 0.01)) : 0, darkMode);
-      let c = cl;
-      if (pr) c = c ? mix(c, pr) : pr;
-      return c ? [c[0], c[1], c[2], c[3] * fade] : null;
+      const pr = edgeFade(g, lon, lat, 0) ? precipColor(mm, snowShare(mm, sampleGrid(g, d.snow[k], lon, lat))) : null;
+      const cl = cloudColor(sampleGrid(g, d.cloud[k], lon, lat), darkMode);
+      if (pr) return cl ? mix([cl[0], cl[1], cl[2], cl[3] * fade], [pr[0], pr[1], pr[2], pa]) : [pr[0], pr[1], pr[2], pa];
+      return cl ? [cl[0], cl[1], cl[2], cl[3] * fade] : null;
     });
-    ctx.drawImage(layer, 0, 0, S.view.w, S.view.h);
+    drawField(ctx, layer);
   }
 
   function pendingText(step) {
@@ -12222,7 +12252,6 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
     S.mapName = name;
     wantTilesBase();
     drawBase();
-    drawLabels();
     drawMarks();
     drawWx();
   }
@@ -12797,7 +12826,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
       kind === 'cloud'
         ? '<span class="lg-bar lg-cloud"></span><span class="lg-l">selkeä</span><span class="lg-r">pilvinen</span><span class="lg-snow"><i class="rain"></i>sade</span><span class="lg-snow"><i></i>lumi</span>'
         : kind === 'model'
-          ? '<span class="lg-bar lg-model"></span><span class="lg-l">heikko</span><span class="lg-r">rankka</span><span class="lg-snow"><i class="rain"></i>sade</span><span class="lg-snow"><i></i>lumi</span>'
+          ? MODEL_LEGEND
           : S.src === 'fmi'
             ? '<span class="lg-bar lg-fmi"></span><span class="lg-l">heikko</span><span class="lg-r">rankka sade tai lumi</span><span class="lg-snow"><i class="nodata"></i>ei tutkaa</span>'
             : '<span class="lg-bar lg-rain"></span><span class="lg-l">heikko</span><span class="lg-r">rankka sade tai lumi</span>';
@@ -12806,10 +12835,8 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
 
   function updateAttr() {
     const kind = S.kind;
-    // Karttatiilet: OpenStreetMap-aineisto (ODbL) ja CARTOn tyyli; jos tiilet eivät ole käytössä, oma pohjakartta.
-    const base = S.tilesOn
-      ? '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">©&nbsp;OpenStreetMap-tekijät</a> <a href="https://carto.com/attributions" target="_blank" rel="noopener">©&nbsp;CARTO</a>'
-      : 'pohjakartta: Natural Earth';
+    // Karttatiilet: OpenStreetMap-aineisto (ODbL, käyttöehdot vaativat näkyvän maininnan); ilman tiiliä oma pohjakartta.
+    const base = S.tilesOn ? '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">©&nbsp;OpenStreetMap-tekijät</a>' : 'pohjakartta: Natural Earth';
     const km = S.grid ? Math.max(5, Math.round((S.grid.dLat * 111.2) / 5) * 5) : 0;
     const om = `<a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>`;
     const fmi = '<a href="https://www.ilmatieteenlaitos.fi" target="_blank" rel="noopener">Ilmatieteen laitos</a> (CC BY 4.0)';
@@ -13087,7 +13114,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
   const pts = new Map();
   let g0 = null; // eleen alku: { view, m0, d0 }
   let lastTap = 0;
-  const layers = [baseCv, wxCv, lblCv, marks];
+  const layers = [baseCv, wxCv, marks];
 
   function mid() {
     const a = [...pts.values()];
@@ -13329,7 +13356,7 @@ function createMapView(root, { getPlace, getTz = () => 'Europe/Helsinki', nowMs 
         tileOk: store.stats.ok,
         tileLoading: store.loading,
         tileAborted: store.stats.aborted,
-        lblShown: S.lblShown,
+        tileDark: S.tilesOn && dark() && tileFilterOk(),
         gps: S.gps ? { ...S.gps } : null,
         gpsWatch: S.gpsWatch != null,
         gpsCalls: S.gpsCalls,
@@ -13391,8 +13418,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.4.0';
-const BUILD = 'f50c81cbb4'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.4.1';
+const BUILD = '6ab30edc58'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

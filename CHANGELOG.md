@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.4.1 – Karttapohja OpenStreetMapista, selkeä malliennuste
+
+- **Korjaus: karttapohja.** Version 1.4.0 karttatiilet (CARTO) näyttivät puhelimessa vain tekstiä "API KEY REQUIRED", koska palvelu vaatii nykyään avaimen. Karttapohja tulee nyt suoraan OpenStreetMapista: tiet, taajamat ja kadut näkyvät, yöllä kartta on tummennettu sovelluksen väreihin. Kaupunkien nimet piirretään sateen päälle.
+- **Selkeä malliennuste.** Malliennusteen sade näytetään samoilla Ilmatieteen laitoksen tutkan väreillä kuin tutka ja tutkaennuste, selkeinä vyöhykkeinä (0,1 / 0,3 / 0,7 / 1,5 / 3 / 6 / 10 / 20 / 40 mm/h) eikä haaleana liukuvärinä. Lumi omalla sinivioletilla asteikollaan. Selite kertoo rajat.
+- Kartta hakee tiiliä vähemmän: avattaessa noin 18 ja siirrettäessä noin 6 (ennen 36 ja 12), eikä mitään haeta kesken sormella liikuttamisen.
+
 ## 1.4.0 – Tarkka kartta, selkeä tutkaennuste ja oma sijainti
 
 - **Selkeä tutkaennuste.** Ennustekuvat eivät enää haalistu läpinäkyviksi eivätkä sumene: ne näyttävät samoilta kuin havaitut tutkakuvat, Ilmatieteen laitoksen väreillä ja terävin reunoin. Ennusteen epävarmuuden kertoo aikajanan merkintä ("tutkaennuste +45 min").

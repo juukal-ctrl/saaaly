@@ -5243,8 +5243,47 @@ body.light .mv-segl .sl.on {
   background: rgba(204, 204, 204, 0.5);
 }
 
-.lg-model {
-  background: linear-gradient(90deg, rgba(128, 182, 255, 0.7), #487af6, #423ed6, #9834ce);
+.mv-legend .lg-unit {
+  order: 2;
+  white-space: nowrap;
+}
+
+/* Malliennusteen sadeportaat (samat värit kuin tutkassa) ja niiden alarajat mm/h */
+.mv-legend .lg-bands {
+  display: flex;
+  flex: 1;
+  order: 1;
+  min-width: 0;
+}
+
+.lg-bands b {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.lg-bands i {
+  width: 100%;
+  height: 8px;
+  margin-bottom: 2px;
+}
+
+.lg-bands b:first-child i {
+  border-radius: 4px 0 0 4px;
+}
+
+.lg-bands b:last-child i {
+  border-radius: 0 4px 4px 0;
+}
+
+.mv-legend .lg-snow i.snowbar {
+  width: 22px;
 }
 
 .lg-cloud {
@@ -5261,16 +5300,13 @@ body.light .lg-cloud {
   height: 10px;
   margin-right: 5px;
   border-radius: 3px;
-  background: #26acce;
+  background: #8cbbff;
   vertical-align: -1px;
 }
 
-body:not(.light) .lg-snow i:not(.rain) {
-  background: #d6eeff;
-}
-
+/* Sade ja lumi samoilla väreillä kuin kartalla (sade: tutkan väriasteikko, lumi: jäänsininen asteikko) */
 .lg-snow i.rain {
-  background: #487af6;
+  background: #409857;
   box-shadow: none;
 }
 
