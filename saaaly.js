@@ -2309,6 +2309,34 @@ function logoDataUrl(p) {
 return { LOGO_PAL, logoPalette, logoSvg, logoDataUrl };
 })();
 
+// ---- viewport.js ----
+__m['viewport'] = (() => {
+// viewport.js: vakaa näyttöalue koko näytön tilassa (manifest display: fullscreen).
+// Kun käyttäjä vetää näytön reunasta, Android näyttää puhelimen palkit hetkeksi: ikkuna voi lyhentyä navigointipalkin verran ja
+// safe-area-varaukset kasvaa. Jos sovellus seuraisi niitä, koko näkymä aseteltaisiin uudelleen ja hyppäisi edestakaisin.
+// Tässä pidetään kirjaa suurimmasta korkeudesta ja pienimmistä varauksista samassa asennossa, ja pienet hetkelliset muutokset
+// ohitetaan. Näppäimistö lyhentää ikkunaa paljon enemmän, joten sitä seurataan (chatin kirjoituskenttä ei jää näppäimistön alle).
+
+/** Tätä pienempi lyhennys on järjestelmäpalkki (Androidin navigointipalkki on noin 48 px), suurempi esim. näppäimistö. */
+const BAR_MAX_PX = 140;
+
+/**
+ * Seuraava tila mittauksesta. prev: edellinen tila tai null. m: { h, top, bottom, orient } (ikkunan korkeus, safe-area-varaukset
+ * ja asento). Palauttaa { orient, maxH, sat, sab, h, shrink }: h = sovelluksen korkeus, shrink = kuinka paljon ikkuna on nyt sitä
+ * lyhyempi (kiinteät elementit siirretään sen verran alas, jotta ne pysyvät paikallaan).
+ */
+function nextViewport(prev, { h, top = 0, bottom = 0, orient = 'portrait' }) {
+  const same = prev && prev.orient === orient;
+  const maxH = same ? Math.max(prev.maxH, h) : h;
+  const sat = same ? Math.min(prev.sat, top) : top;
+  const sab = same ? Math.min(prev.sab, bottom) : bottom;
+  const transient = maxH - h <= BAR_MAX_PX; // palkki: pidetään täysi korkeus
+  const appH = transient ? maxH : h;
+  return { orient, maxH, sat, sab, h: appH, shrink: Math.max(0, appH - h) };
+}
+return { BAR_MAX_PX, nextViewport };
+})();
+
 // ---- meteogram.js ----
 __m['meteogram'] = (() => {
 // meteogram.js: SääÄlyn sääkaavio (pohja: UX-asiantuntijan viitetoteutus). Puhdas funktio, ei DOM:ia eikä riippuvuuksia.
@@ -13477,6 +13505,7 @@ const { searchPlaces, reverseGeocode, getPosition, placeKey, haversineKm, FI_CIT
 const { sunPosition, moonInfo } = __m['sun'];
 const { createSky, skyColors, isLightSky } = __m['sky'];
 const { logoPalette, logoSvg, logoDataUrl } = __m['logo'];
+const { nextViewport } = __m['viewport'];
 const { RANGES: MG_RANGES } = __m['meteogram'];
 const { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } = __m['ai'];
 const { answerQuestion } = __m['answer'];
@@ -13495,8 +13524,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.5.1';
-const BUILD = 'df5ad78cf9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.5.2';
+const BUILD = 'c17d9dbce9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -15622,7 +15651,36 @@ function openShortcut() {
   else if (what === 'viikko') goPage(2, { smooth: false });
 }
 
+// Koko näytön tilassa sovellus on vakiokorkuinen eivätkä palkkien hetkelliset varaukset siirrä sisältöä (viewport.js).
+let vp = null;
+function stableViewport() {
+  const root = document.documentElement.style;
+  if (!matchMedia('(display-mode: fullscreen)').matches) {
+    for (const k of ['--app-h', '--sat', '--sab', '--vshrink']) root.removeProperty(k);
+    vp = null;
+    return;
+  }
+  let probe = document.getElementById('insetProbe');
+  if (!probe) {
+    probe = document.createElement('div');
+    probe.id = 'insetProbe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+    document.body.append(probe);
+  }
+  const cs = getComputedStyle(probe);
+  const orient = innerWidth > innerHeight ? 'landscape' : 'portrait';
+  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient });
+  root.setProperty('--app-h', `${vp.h}px`);
+  root.setProperty('--sat', `${vp.sat}px`);
+  root.setProperty('--sab', `${vp.sab}px`);
+  root.setProperty('--vshrink', `${vp.shrink}px`);
+}
+
 async function boot() {
+  stableViewport();
+  addEventListener('resize', stableViewport);
+  matchMedia('(display-mode: fullscreen)').addEventListener?.('change', stableViewport);
   initSky();
   bindEvents();
   if (!DEMO && store.num('schema', 0) < SCHEMA) store.set('schema', SCHEMA); // tulevat tallennuksen muutokset siirretään tämän numeron perusteella

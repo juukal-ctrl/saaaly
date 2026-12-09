@@ -1483,6 +1483,30 @@ with sync_playwright() as pw:
         assert favs['päivä'] != favs['yö'], 'välilehden kuvake ei vaihtunut auringon mukaan'
     check('logo: välilehden kuvake ja Tietoja-paneelin logo vaihtavat väriä auringon mukaan', t_logo)
     ctx14.close()
+
+    print('Koko näytön tila')
+    ctx20, page20 = new_page(browser)
+    # Selain ei osaa jäljitellä manifestin koko näytön tilaa, joten tilakysely ohjataan vastaamaan "fullscreen"
+    ctx20.add_init_script("""(() => { const mm = window.matchMedia.bind(window);
+      window.matchMedia = (q) => /display-mode:\\s*fullscreen/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : mm(q); })()""")
+    def t_fullscreen():
+        page20.set_viewport_size({'width': 412, 'height': 915})
+        page20.goto(BASE)
+        ready(page20)
+        pos = lambda: page20.evaluate("(() => { const q = (s) => document.querySelector(s).getBoundingClientRect(); return [Math.round(q('.askbar').top), Math.round(q('#stage').width), Math.round(q('.top').top), Math.round(q('#app').height)]; })()")
+        a = pos()
+        page20.set_viewport_size({'width': 412, 'height': 867})  # Androidin navigointipalkki ilmestyy hetkeksi
+        page20.wait_for_timeout(300)
+        assert pos() == a, f'asettelu muuttui palkin ilmestyessä: {a} -> {pos()}'
+        page20.set_viewport_size({'width': 412, 'height': 915})
+        page20.wait_for_timeout(300)
+        assert pos() == a
+        page20.set_viewport_size({'width': 412, 'height': 560})  # näppäimistö: seurataan
+        page20.wait_for_timeout(300)
+        assert pos()[3] == 560, pos()
+        page20.set_viewport_size({'width': 412, 'height': 915})
+    check('koko näytön tila: palkkien hetkellinen ilmestyminen ei siirrä mitään, näppäimistöä seurataan', t_fullscreen)
+    ctx20.close()
     browser.close()
 
 print(f'\n{len(passed)} läpi, {len(failed)} epäonnistui')

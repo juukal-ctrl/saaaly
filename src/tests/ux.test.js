@@ -190,3 +190,22 @@ test('heikko tihku (kuvake näyttää sadetta) ei ole "Kuivaa koko päivän" (ku
   const dryNow = { ok: true, state: 'dry', startMin: null, endMin: null, word: '' };
   assert.equal(homeHeadline(fc, at(18, 10), { nowcast: dryNow }).l2, 'Kuivaa koko yön.');
 });
+
+test('koko näytön tila: palkkien hetkellinen ilmestyminen ei muuta asettelua, näppäimistö muuttaa', async () => {
+  const { nextViewport, BAR_MAX_PX } = await import('../js/viewport.js');
+  let v = nextViewport(null, { h: 915, top: 32, bottom: 0 });
+  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, 32, 0, 0]);
+  // Palkit näkyvät: ikkuna lyhenee navigointipalkin verran ja varaukset kasvavat -> asettelu ennallaan, kiinteät elementit pysyvät paikallaan
+  v = nextViewport(v, { h: 867, top: 40, bottom: 48 });
+  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, 32, 0, 48]);
+  // Palkit piiloon: kaikki kuten alussa
+  v = nextViewport(v, { h: 915, top: 32, bottom: 0 });
+  assert.deepEqual([v.h, v.shrink], [915, 0]);
+  // Näppäimistö: ikkuna lyhenee paljon -> sovellus seuraa, jotta kirjoituskenttä näkyy
+  v = nextViewport(v, { h: 560, top: 32, bottom: 0 });
+  assert.equal(v.h, 560);
+  assert.ok(915 - 560 > BAR_MAX_PX);
+  // Asennon vaihto aloittaa alusta
+  v = nextViewport(v, { h: 412, top: 0, bottom: 0, orient: 'landscape' });
+  assert.deepEqual([v.h, v.sat], [412, 0]);
+});

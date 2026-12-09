@@ -1,5 +1,10 @@
 # Muutosloki
 
+## 1.5.2 – Näkymä pysyy paikallaan, kun puhelimen palkit käyvät näkyvissä
+
+- Kun koko näytön tilassa vetää näytön reunasta, puhelimen palkit tulevat hetkeksi näkyviin. Aiemmin koko näkymä aseteltiin silloin uudelleen: tuntirata pieneni ja "Kysy SääÄlyltä" -palkki hyppäsi ylös ja takaisin. Nyt sovellus pitää täyden korkeuden ja palkittoman tilan reunavaraukset, joten mikään ei liiku; palkit näkyvät läpinäkyvinä sisällön päällä ja häviävät taas.
+- Näppäimistön avautumista seurataan edelleen, joten chatin kirjoituskenttä ei jää näppäimistön alle.
+
 ## 1.5.1 – Koko näytön tila
 
 - Aloitusnäytöltä avattu SääÄly käyttää nyt koko näyttöä: puhelimen yläpalkki (kello, akku) ja alapalkki (navigointinapit) ovat piilossa, ja taivas ja sivukuutio täyttävät koko ruudun. Palkit saa hetkeksi esiin pyyhkäisemällä näytön ylä- tai alareunasta; Androidin takaisin-ele toimii kuten ennenkin. Sisältö väistää kameran loven.

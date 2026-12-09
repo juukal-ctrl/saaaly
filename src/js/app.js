@@ -9,6 +9,7 @@ import { searchPlaces, reverseGeocode, getPosition, placeKey, haversineKm, FI_CI
 import { sunPosition, moonInfo } from './sun.js';
 import { createSky, skyColors, isLightSky } from './sky.js';
 import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
+import { nextViewport } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
 import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
@@ -27,7 +28,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -2154,7 +2155,36 @@ function openShortcut() {
   else if (what === 'viikko') goPage(2, { smooth: false });
 }
 
+// Koko näytön tilassa sovellus on vakiokorkuinen eivätkä palkkien hetkelliset varaukset siirrä sisältöä (viewport.js).
+let vp = null;
+function stableViewport() {
+  const root = document.documentElement.style;
+  if (!matchMedia('(display-mode: fullscreen)').matches) {
+    for (const k of ['--app-h', '--sat', '--sab', '--vshrink']) root.removeProperty(k);
+    vp = null;
+    return;
+  }
+  let probe = document.getElementById('insetProbe');
+  if (!probe) {
+    probe = document.createElement('div');
+    probe.id = 'insetProbe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+    document.body.append(probe);
+  }
+  const cs = getComputedStyle(probe);
+  const orient = innerWidth > innerHeight ? 'landscape' : 'portrait';
+  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient });
+  root.setProperty('--app-h', `${vp.h}px`);
+  root.setProperty('--sat', `${vp.sat}px`);
+  root.setProperty('--sab', `${vp.sab}px`);
+  root.setProperty('--vshrink', `${vp.shrink}px`);
+}
+
 async function boot() {
+  stableViewport();
+  addEventListener('resize', stableViewport);
+  matchMedia('(display-mode: fullscreen)').addEventListener?.('change', stableViewport);
   initSky();
   bindEvents();
   if (!DEMO && store.num('schema', 0) < SCHEMA) store.set('schema', SCHEMA); // tulevat tallennuksen muutokset siirretään tämän numeron perusteella
