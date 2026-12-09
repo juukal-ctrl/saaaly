@@ -117,7 +117,7 @@ const KEY3D = {
   rain_light: ['rain', 'rain'],
   rain: ['rain', 'rain'],
   rain_heavy: ['rain', 'rain'],
-  sleet: ['rain', 'rain'],
+  sleet: ['sleet', 'sleet'], // pisara, hiutale, pisara: sateen ja lumen välimuoto
   snow_light: ['snow', 'snow'],
   snow: ['snow', 'snow'],
   snow_heavy: ['snow', 'snow'],

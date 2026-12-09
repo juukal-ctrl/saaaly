@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.4.3 – Rännälle oma kuvake
+
+- Räntä näkyy nyt omalla 3D-kuvakkeellaan: pilvi, jonka alla pisara, lumihiutale ja pisara. Aiemmin räntä käytti sadekuvaketta, joten sitä ei erottanut vesisateesta. Kuvake on koottu sade- ja lumikuvakkeista, joten se on samaa tyyliä (päivä- ja yöversio).
+
 ## 1.4.2 – Pilviennuste ei kuluta sääpalvelun kutsurajaa loppuun
 
 - **Korjaus:** kartan Pilvet-välilehti saattoi näyttää "Ennuste ei vastannut juuri nyt". Open-Meteon ilmainen rajapinta laskee jokaisen kartan ruudukon pisteen omaksi kutsukseen (raja 600 minuutissa). Versiosta 1.2.0 alkaen kartan avaus teki kaksi 250 pisteen hakua, ja jokainen siirto tai zoomaus saattoi tehdä uuden, joten raja täyttyi nopeasti.

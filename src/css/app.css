@@ -2175,12 +2175,14 @@ input.secret {
 .wx-d-cloud { background-image: url(../icons/wx-d-cloud.webp); }
 .wx-d-rain { background-image: url(../icons/wx-d-rain.webp); }
 .wx-d-snow { background-image: url(../icons/wx-d-snow.webp); }
+.wx-d-sleet { background-image: url(../icons/wx-d-sleet.webp); }
 .wx-d-storm { background-image: url(../icons/wx-d-storm.webp); }
 .wx-n-moon { background-image: url(../icons/wx-n-moon.webp); }
 .wx-n-moonpart { background-image: url(../icons/wx-n-moonpart.webp); }
 .wx-n-cloud { background-image: url(../icons/wx-n-cloud.webp); }
 .wx-n-rain { background-image: url(../icons/wx-n-rain.webp); }
 .wx-n-snow { background-image: url(../icons/wx-n-snow.webp); }
+.wx-n-sleet { background-image: url(../icons/wx-n-sleet.webp); }
 .wx-n-storm { background-image: url(../icons/wx-n-storm.webp); }
 
 /* Sumu: pilven alle pehmeät helmiäisraidat */

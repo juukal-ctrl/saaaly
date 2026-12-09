@@ -196,3 +196,19 @@ test('varmuus: yksi helmi jokaista mallia kohden, ja kortit kertovat saman tason
   assert.match(obs, /Havainto · /);
   assert.match(obs, /Turku Artukainen \(6 km\) mittasi \+10,4°/);
 });
+
+test('räntä saa oman 3D-kuvakkeen (pisara, hiutale, pisara), ja jokaisella kuvakkeella on tiedosto ja tyyli', async () => {
+  const { icon3d, icon3dKey } = await import('../js/icons.js');
+  const { readFileSync, existsSync } = await import('node:fs');
+  assert.match(icon3d('sleet', true), /wx-d-sleet/);
+  assert.match(icon3d('sleet', false), /wx-n-sleet/);
+  assert.notEqual(icon3dKey('sleet'), icon3dKey('rain'));
+  const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+  for (const sym of ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'fog', 'drizzle', 'rain_light', 'rain', 'rain_heavy', 'sleet', 'snow_light', 'snow', 'snow_heavy', 'thunder']) {
+    for (const day of [true, false]) {
+      const k = icon3dKey(sym, day);
+      assert.ok(existsSync(new URL(`../icons/wx-${k}.webp`, import.meta.url)), `icons/wx-${k}.webp puuttuu`);
+      assert.ok(css.includes(`.wx-${k} {`), `tyyli .wx-${k} puuttuu`);
+    }
+  }
+});
