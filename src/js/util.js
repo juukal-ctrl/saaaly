@@ -39,6 +39,55 @@ export function fmtMm(mm) {
   return fmtNum(mm, mm < 10 ? 1 : 0) + ' mm';
 }
 
+// ---------- Lumi senttimetreinä ----------
+// Sademäärä on vesimillimetreinä (mm). Lumelle kerrotaan lisäksi lumen syvyys: 1 mm vettä on noin 0,7 cm lunta, sama kerroin kuin
+// Open-Meteon lumisademuuttujassa (snowfall, cm), josta blend.js laskee lumen osuuden. Todellinen suhde vaihtelee (märkä nuoska
+// vähemmän, pakkaslumi enemmän), joten luku on arvio ("noin").
+export const SNOW_CM_PER_MM = 0.7;
+const SNOW = 0.6; // lumen osuus, josta alkaen sade on lunta (sama raja kuin tuntikuvakkeessa)
+const SLEET = 0.25; // räntä: lunta 25–60 %
+
+/** Sateen laji osuudesta: 'snow' | 'sleet' | 'rain'. */
+export const precipKind = (share = 0) => (share >= SNOW ? 'snow' : share >= SLEET ? 'sleet' : 'rain');
+
+/** Lumen syvyys (cm) vesimäärästä ja lumen osuudesta. */
+export const snowCm = (mm, share = 0) => (mm > 0 ? mm * Math.max(0, Math.min(1, share)) * SNOW_CM_PER_MM : 0);
+
+export function fmtCm(cm) {
+  if (!(cm >= 0.05)) return 'alle 0,1 cm';
+  return fmtNum(cm, cm < 10 ? 1 : 0) + ' cm';
+}
+
+/** Lyhyt määrä sarakkeisiin: lumi senttimetreinä, vesi ja räntä millimetreinä. "1,4 cm" / "1,2 mm". */
+export function fmtAmountShort(mm, share = 0) {
+  return precipKind(share) === 'snow' ? fmtCm(snowCm(mm, share)) : fmtMm(mm);
+}
+
+/** Määrä lauseen keskelle ("yhteensä noin …"): "1,2 mm", "1,4 cm lunta (vettä 2,0 mm)", "2,0 mm räntää (lunta noin 0,6 cm)". */
+export function fmtQty(mm, share = 0) {
+  const k = precipKind(share);
+  if (k === 'snow') return `${fmtCm(snowCm(mm, share))} lunta (vettä ${fmtMm(mm)})`;
+  if (k === 'sleet') {
+    const cm = snowCm(mm, share);
+    return `${fmtMm(mm)} räntää${cm >= 0.1 ? ` (lunta noin ${fmtCm(cm)})` : ''}`;
+  }
+  return fmtMm(mm);
+}
+
+/**
+ * Sademäärä sanoin: "sadetta 1,2 mm", "lunta 1,4 cm (vettä 2,0 mm)", "räntää 1,2 mm (lunta noin 0,4 cm)".
+ * Ilman sanaa (noun: false): "1,4 cm lunta (2,0 mm vettä)" -muotoa ei käytetä, vaan määrä ensin: "1,2 mm".
+ */
+export function fmtAmount(mm, share = 0) {
+  const k = precipKind(share);
+  if (k === 'snow') return `lunta ${fmtCm(snowCm(mm, share))} (vettä ${fmtMm(mm)})`;
+  if (k === 'sleet') {
+    const cm = snowCm(mm, share);
+    return `räntää ${fmtMm(mm)}${cm >= 0.1 ? ` (lunta noin ${fmtCm(cm)})` : ''}`;
+  }
+  return `sadetta ${fmtMm(mm)}`;
+}
+
 const FROM = ['pohjoisesta', 'koillisesta', 'idästä', 'kaakosta', 'etelästä', 'lounaasta', 'lännestä', 'luoteesta'];
 /** Tuulen tulosuunta suomeksi (elatiivi): 225° -> "lounaasta". */
 export function windFrom(deg) {

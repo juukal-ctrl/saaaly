@@ -7,7 +7,7 @@ import { parseQuestion } from './nlu.js';
 import { nowPosition, snapshot, SYMBOLS, wetSpans, rainSpansFrom, modelWindow, modelSeries, describeNow, describeDay } from './blend.js';
 import { lightPrecip } from './headline.js';
 import { sunEvents, dayLengthMs, moonInfo } from './sun.js';
-import { fmtTemp, fmtNum, fmtMm, windFrom, weekday, fmtDM, addDays, cap, localNow, zonedToUtcMs } from './util.js';
+import { fmtTemp, fmtNum, fmtMm, fmtQty, fmtAmount, windFrom, weekday, fmtDM, addDays, cap, localNow, zonedToUtcMs } from './util.js';
 import { placeKey, haversineKm } from './geo.js';
 import { outfit, slipperyHours } from './advice.js';
 import { matchInflected, fold } from './gazetteer.js';
@@ -364,6 +364,9 @@ function modelStats(X, from, to) {
 }
 
 /** Lumisadetta senttimetreinä mallien omista lumisadearvoista (painotettu keskiarvo). */
+/** Lumen osuus jakson sateesta (facts: snowW = lumena tuleva vesi). */
+const shareOf = (f) => (f.precip > 0 ? f.snowW / f.precip : 0);
+
 function snowCm(X, from, to) {
   let sw = 0;
   let sv = 0;
@@ -430,9 +433,9 @@ function rainLine(X, from, to, { snow = false, refDate = null } = {}) {
   let spans = wetSpans(fc, from, to);
   if (snow) spans = spans.filter((s) => s.kind === 'snow' || s.kind === 'sleet');
   const f = facts(fc, from, to);
-  if (!spans.length) return { text: snow ? 'ei lumisadetta' : f.precip >= 0.1 ? `ei merkittävää sadetta (yhteensä ${fmtMm(f.precip)})` : 'ei sadetta', spans, f };
+  if (!spans.length) return { text: snow ? 'ei lumisadetta' : f.precip >= 0.1 ? `ei merkittävää sadetta (yhteensä ${fmtQty(f.precip, shareOf(f))})` : 'ei sadetta', spans, f };
   const parts = spans.slice(0, 3).map((s) => {
-    const mm = s.total >= 0.1 ? `, noin ${fmtMm(s.total)}` : '';
+    const mm = s.total >= 0.1 ? `, noin ${fmtQty(s.total, s.total > 0 ? s.snowW / s.total : 0)}` : '';
     const peak = Math.max(...fc.hours.slice(s.start, s.end + 1).map((h) => h.precip));
     const all = s.start <= from + 1 && s.end >= to - 1 && to - from >= 5;
     return `${intensity(peak)} ${KIND_WORD[s.kind]} ${all ? 'koko ajan' : spanText(X, s.start, s.end, refDate)}${mm}`;
@@ -462,7 +465,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
     }
     out.push(`**${head}:**`);
     out.push(...per.map((x) => `- **${dayHead(x.d.date, X.today)}**: ${x.r.text}`));
-    if (!snow && tot.precip >= 0.1) out.push(`Yhteensä noin ${fmtMm(tot.precip)} koko jaksolla.`);
+    if (!snow && tot.precip >= 0.1) out.push(`Yhteensä noin ${fmtQty(tot.precip, shareOf(tot))} koko jaksolla.`);
     return out;
   }
   if (!snow && w.label === 'nyt' && !q.flags.umbrella) return rainNowNext(X, w);
@@ -484,7 +487,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
     } else if ((lp = lightPrecip(fc, Math.max(w.from, now ?? w.from), w.to))) {
       // Heikkoa tihkua (sama raja kuin tuntikuvakkeella ja etusivun otsikolla): ei "ei sada", mutta ei sateenvarjoakaan
       const noun = { rain: 'tihkua', sleet: 'heikkoa räntää', snow: 'heikkoa lumisadetta' }[lp.kind];
-      line = `**${head} vain ${noun}:** ${spanText(X, lp.start, lp.end, ref)}, yhteensä noin ${fmtMm(f.precip)}. ${trange(f.tmin, f.tmax)}.`;
+      line = `**${head} vain ${noun}:** ${spanText(X, lp.start, lp.end, ref)}, yhteensä noin ${fmtQty(f.precip, shareOf(f))}. ${trange(f.tmin, f.tmax)}.`;
       if (q.flags.umbrella) line = `Ei välttämättä: kevyt huppu tai sadetakki riittää. ${line}`;
       out.push(line);
       return out;
@@ -520,7 +523,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
       const cm = snowCm(X, w.from, w.to);
       if (cm != null && cm >= 0.1) out.push(`Lunta kertyy mallien mukaan noin ${cm < 1 ? 'alle 1' : fmtNum(cm)} cm.`);
     } else {
-      out.push(`Yhteensä noin ${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}.`);
+      out.push(`Yhteensä noin ${fmtQty(f.precip, shareOf(f))}, todennäköisyys enintään ${pct(f.popMax)}.`);
     }
   }
   if (ms.n >= 3) out.push(ms.wet === ms.n ? `Kaikki ${ms.n} mallia ennustavat sadetta.` : `${ms.wet}/${ms.n} mallia ennustaa sadetta.`);
@@ -753,7 +756,7 @@ function composeOutdoor(X, w, q) {
   const describe = (c) => {
     const f = facts(fc, c.i, c.to);
     const bits = [fmtTemp(f.tavg)];
-    bits.push(f.precip >= 0.2 ? `sadetta ${fmtMm(f.precip)}` : 'ei sadetta');
+    bits.push(f.precip >= 0.2 ? fmtAmount(f.precip, shareOf(f)) : 'ei sadetta');
     bits.push(`tuuli ${mps(f.windMax)}`);
     if (!fc.hours[c.i].isDay) bits.push('pimeää');
     return `**${spanText(X, c.i, c.to, refDateOf(X, w), { range: true })}** (${bits.join(', ')})`;
@@ -1071,7 +1074,7 @@ function composeSummary(X, w) {
   if (w.kind === 'days') {
     return dayList(X, w, (d) => {
       const f = facts(fc, d.from, d.to);
-      const rain = f.precip >= 0.1 ? `, sadetta ${fmtMm(f.precip)}` : '';
+      const rain = f.precip >= 0.1 ? `, ${fmtAmount(f.precip, shareOf(f))}` : '';
       return `${SYMBOLS[f.sym].toLowerCase()}, ${trange(f.tmin, f.tmax)}${rain}, tuuli enintään ${mps(f.windMax)}`;
     });
   }
@@ -1086,7 +1089,7 @@ function composeSummary(X, w) {
   const wholeDay = w.from === fc.days.find((d) => d.date === dayDate)?.from && w.to === fc.days.find((d) => d.date === dayDate)?.to;
   if (wholeDay) return [describeDay(fc, dayDate, nowMs).join(' ')];
   const f = facts(fc, w.from, w.to);
-  const rain = f.precip >= 0.1 ? ` Sadetta ${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}.` : ' Sadetta ei odoteta.';
+  const rain = f.precip >= 0.1 ? ` ${cap(fmtAmount(f.precip, shareOf(f)))}, todennäköisyys enintään ${pct(f.popMax)}.` : ' Sadetta ei odoteta.';
   return [`${cap(w.label)}: ${SYMBOLS[f.sym].toLowerCase()}, ${trange(f.tmin, f.tmax)}.${rain} Tuuli enintään ${mps(f.windMax)}.`];
 }
 
@@ -1634,7 +1637,7 @@ function composeCompareGeneric(items, intent, q, nowMs) {
     let text;
     if (intent === 'rain' || intent === 'snow') {
       v = f.precip;
-      text = f.precip >= 0.1 ? `${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}` : 'ei sadetta';
+      text = f.precip >= 0.1 ? `${fmtQty(f.precip, shareOf(f))}, todennäköisyys enintään ${pct(f.popMax)}` : 'ei sadetta';
     } else if (intent === 'wind') {
       v = f.windMax;
       text = `tuuli enintään ${mps(f.windMax)}, puuskissa ${mps(f.gustMax)}`;

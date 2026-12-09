@@ -1,7 +1,7 @@
 // views.js: näkymät HTML-merkkijonoina. Puhtaita funktioita: sama syöte antaa saman HTML:n.
 // Kaikki dynaaminen teksti kulkee esc()-funktion kautta.
 
-import { escapeHtml as esc, fmtTemp, fmtNum, fmtMm, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } from './util.js';
+import { escapeHtml as esc, fmtTemp, fmtNum, fmtMm, fmtAmount, fmtAmountShort, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } from './util.js';
 import { SYMBOLS, nowPosition, snapshot, modelRows, describeNow, describeDay, describeHour, popText } from './blend.js';
 import { homeHeadline, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, tomorrowHero, tomorrowWindow } from './headline.js';
 import { icon, icon3d } from './icons.js';
@@ -366,7 +366,7 @@ export function meteoHtml({ fc, nowMs, range = '24h', inspectIso = null, width =
 function hourDetailsHtml(fc, i, { now = false, nowMs, fetchedAt = 0, loading = false, obs = null, air = null } = {}) {
   const h = fc.hours[i];
   const gust = h.gust - h.wind >= 3 ? `, puuskat ${fmtNum(h.gust)} m/s` : '';
-  const rain = h.precip >= 0.05 ? `Sade ${fmtMm(h.precip)} tunnissa · ${popText(h)}` : h.pop >= 0.15 ? `Ei sadetta todennäköisesti · ${popText(h)}` : 'Ei sadetta';
+  const rain = h.precip >= 0.05 ? `${cap(fmtAmount(h.precip, h.snowShare))} tunnissa · ${popText(h)}` : h.pop >= 0.15 ? `Ei sadetta todennäköisesti · ${popText(h)}` : 'Ei sadetta';
   const spread = Number.isFinite(h.spread) ? ` · mallien ero ${fmtNum(h.spread, 1)}°` : '';
   const q = `Millainen sää on ${now ? 'nyt' : `klo ${hr(h.t)}`}?`;
   return `<div class="hv-more" id="hm-${esc(h.t)}"><ul class="plain">
@@ -501,11 +501,11 @@ function dayHoursHtml({ fc, nowMs, day, air = null }) {
   const hours = fc.hours.filter((h, i) => h.t.slice(0, 10) === day.date && (day.date !== local.date || i >= idx));
   if (!hours.length) return '';
   const wind = Math.max(...hours.map((h) => h.wind || 0));
-  const bits = [`ylin ${fmtTemp(day.tmax)}, alin ${fmtTemp(day.tmin)}`, day.precip >= 0.1 ? `sadetta ${fmtMm(day.precip)}` : 'ei merkittävää sadetta', `tuulta enintään ${fmtNum(wind)} m/s`, ...dayAirBits(fc, air, day)];
+  const bits = [`ylin ${fmtTemp(day.tmax)}, alin ${fmtTemp(day.tmin)}`, day.precip >= 0.1 ? fmtAmount(day.precip, day.snowShare) : 'ei merkittävää sadetta', `tuulta enintään ${fmtNum(wind)} m/s`, ...dayAirBits(fc, air, day)];
   const cells = hours.map((h) => {
-    const p = h.precip >= 0.1 ? fmtMm(h.precip).replace(' mm', '') : '';
-    return `<div class="hr" role="listitem" data-iso="${esc(h.t)}" aria-label="${esc(`klo ${hr(h.t)}, ${SYMBOLS[h.sym]}, ${fmtTemp(h.temp)}${p ? `, sadetta ${p} mm` : ''}`)}">
-      <span class="hr-t">${hh(h.t)}</span>${icon3d(h.sym, h.isDay, 0)}<span class="hr-temp">${esc(fmtTemp(h.temp))}</span><span class="hr-p">${p ? esc(p) + ' mm' : ''}</span></div>`;
+    const p = h.precip >= 0.1 ? fmtAmountShort(h.precip, h.snowShare) : ''; // lumi senttimetreinä, vesi ja räntä millimetreinä
+    return `<div class="hr" role="listitem" data-iso="${esc(h.t)}" aria-label="${esc(`klo ${hr(h.t)}, ${SYMBOLS[h.sym]}, ${fmtTemp(h.temp)}${p ? `, ${fmtAmount(h.precip, h.snowShare)}` : ''}`)}">
+      <span class="hr-t">${hh(h.t)}</span>${icon3d(h.sym, h.isDay, 0)}<span class="hr-temp">${esc(fmtTemp(h.temp))}</span><span class="hr-p">${p ? esc(p) : ''}</span></div>`;
   });
   return `<div class="day-hours" id="dh-${esc(day.date)}" role="region" aria-label="${esc(`Tuntiennuste ${weekday(day.date)} ${fmtDM(day.date)}`)}">
     <p class="dh-sum">${esc(bits.join(' · '))}</p><div class="dstrip" role="list" tabindex="0" aria-label="Päivän tunnit" data-date="${esc(day.date)}">${cells.join('')}</div></div>`;
@@ -527,12 +527,12 @@ export function weekPageHtml({ fc, nowMs, open = null, air = null }) {
     const name = k === 0 ? 'Tänään' : cap(weekday(d.date));
     const sub = k === 0 ? `${weekday(d.date)} ${fmtDM(d.date)}` : fmtDM(d.date);
     const wetSym = /rain|drizzle|sleet|snow|thunder/.test(d.sym);
-    const rain = wetSym && d.precip >= 0.1 ? fmtMm(d.precip) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
+    const rain = wetSym && d.precip >= 0.1 ? fmtAmountShort(d.precip, d.snowShare) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
     const slip = daySlippery(fc, d);
     const expanded = open === d.date;
     const dot = d.date === today ? `<i class="wd-now" style="left:${Math.max(0, Math.min(100, pos(nowT))).toFixed(1)}%" aria-hidden="true"></i>` : '';
     // Nimi = näkyvä päivä + piiloteksti (WCAG 2.5.3); avautumisen tila kerrotaan aria-expandedilla.
-    const label = `, ${SYMBOLS[d.sym]}, alin ${fmtTemp(d.tmin)}, ylin ${fmtTemp(d.tmax)}${rain ? `, sade ${rain}` : ''}${slip ? ', liukasta' : ''}`;
+    const label = `, ${SYMBOLS[d.sym]}, alin ${fmtTemp(d.tmin)}, ylin ${fmtTemp(d.tmax)}${wetSym && d.precip >= 0.1 ? `, ${fmtAmount(d.precip, d.snowShare)}` : rain ? `, sade ${rain}` : ''}${slip ? ', liukasta' : ''}`;
     return `<div class="wd-item"><button class="wd" type="button" data-act="day" data-date="${esc(d.date)}" aria-expanded="${expanded}" aria-controls="dh-${esc(d.date)}">
       <span class="wd-n"><b>${esc(name)}</b> <small>${esc(sub)}</small></span>${icon3d(d.sym, true, 0)}<span class="sr-only">${esc(label)}</span>
       <span class="wd-r" aria-hidden="true"><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin))}</em><em class="hi">${esc(fmtTemp(d.tmax))}</em></span>${dot}</span>

@@ -46,6 +46,55 @@ function fmtMm(mm) {
   return fmtNum(mm, mm < 10 ? 1 : 0) + ' mm';
 }
 
+// ---------- Lumi senttimetreinä ----------
+// Sademäärä on vesimillimetreinä (mm). Lumelle kerrotaan lisäksi lumen syvyys: 1 mm vettä on noin 0,7 cm lunta, sama kerroin kuin
+// Open-Meteon lumisademuuttujassa (snowfall, cm), josta blend.js laskee lumen osuuden. Todellinen suhde vaihtelee (märkä nuoska
+// vähemmän, pakkaslumi enemmän), joten luku on arvio ("noin").
+const SNOW_CM_PER_MM = 0.7;
+const SNOW = 0.6; // lumen osuus, josta alkaen sade on lunta (sama raja kuin tuntikuvakkeessa)
+const SLEET = 0.25; // räntä: lunta 25–60 %
+
+/** Sateen laji osuudesta: 'snow' | 'sleet' | 'rain'. */
+const precipKind = (share = 0) => (share >= SNOW ? 'snow' : share >= SLEET ? 'sleet' : 'rain');
+
+/** Lumen syvyys (cm) vesimäärästä ja lumen osuudesta. */
+const snowCm = (mm, share = 0) => (mm > 0 ? mm * Math.max(0, Math.min(1, share)) * SNOW_CM_PER_MM : 0);
+
+function fmtCm(cm) {
+  if (!(cm >= 0.05)) return 'alle 0,1 cm';
+  return fmtNum(cm, cm < 10 ? 1 : 0) + ' cm';
+}
+
+/** Lyhyt määrä sarakkeisiin: lumi senttimetreinä, vesi ja räntä millimetreinä. "1,4 cm" / "1,2 mm". */
+function fmtAmountShort(mm, share = 0) {
+  return precipKind(share) === 'snow' ? fmtCm(snowCm(mm, share)) : fmtMm(mm);
+}
+
+/** Määrä lauseen keskelle ("yhteensä noin …"): "1,2 mm", "1,4 cm lunta (vettä 2,0 mm)", "2,0 mm räntää (lunta noin 0,6 cm)". */
+function fmtQty(mm, share = 0) {
+  const k = precipKind(share);
+  if (k === 'snow') return `${fmtCm(snowCm(mm, share))} lunta (vettä ${fmtMm(mm)})`;
+  if (k === 'sleet') {
+    const cm = snowCm(mm, share);
+    return `${fmtMm(mm)} räntää${cm >= 0.1 ? ` (lunta noin ${fmtCm(cm)})` : ''}`;
+  }
+  return fmtMm(mm);
+}
+
+/**
+ * Sademäärä sanoin: "sadetta 1,2 mm", "lunta 1,4 cm (vettä 2,0 mm)", "räntää 1,2 mm (lunta noin 0,4 cm)".
+ * Ilman sanaa (noun: false): "1,4 cm lunta (2,0 mm vettä)" -muotoa ei käytetä, vaan määrä ensin: "1,2 mm".
+ */
+function fmtAmount(mm, share = 0) {
+  const k = precipKind(share);
+  if (k === 'snow') return `lunta ${fmtCm(snowCm(mm, share))} (vettä ${fmtMm(mm)})`;
+  if (k === 'sleet') {
+    const cm = snowCm(mm, share);
+    return `räntää ${fmtMm(mm)}${cm >= 0.1 ? ` (lunta noin ${fmtCm(cm)})` : ''}`;
+  }
+  return `sadetta ${fmtMm(mm)}`;
+}
+
 const FROM = ['pohjoisesta', 'koillisesta', 'idästä', 'kaakosta', 'etelästä', 'lounaasta', 'lännestä', 'luoteesta'];
 /** Tuulen tulosuunta suomeksi (elatiivi): 225° -> "lounaasta". */
 function windFrom(deg) {
@@ -253,7 +302,7 @@ function mdToHtml(md) {
   flushList();
   return out.join('');
 }
-return { MINUS, clamp, lerp, defaultFetch, debounce, roundHalfAway, fmtNum, fmtTemp, fmtMm, windFrom, fmtCoord, cap, weekday, fmtDM, addDays, hhmm, partsIn, localNow, tzOffsetMs, zonedToUtcMs, store, escapeHtml, mdToHtml };
+return { MINUS, clamp, lerp, defaultFetch, debounce, roundHalfAway, fmtNum, fmtTemp, fmtMm, SNOW_CM_PER_MM, precipKind, snowCm, fmtCm, fmtAmountShort, fmtQty, fmtAmount, windFrom, fmtCoord, cap, weekday, fmtDM, addDays, hhmm, partsIn, localNow, tzOffsetMs, zonedToUtcMs, store, escapeHtml, mdToHtml };
 })();
 
 // ---- models.js ----
@@ -1111,6 +1160,8 @@ function blendForecast(results, { nowMs } = {}) {
       tmin: Math.min(...hs.map((h) => h.temp)),
       tmax: Math.max(...hs.map((h) => h.temp)),
       precip: hs.reduce((a, h) => a + h.precip, 0),
+      // Lumen osuus päivän sateesta (vesimäärällä painotettuna): lumen määrä senttimetreinä util.js snowCm
+      snowShare: (() => { const p = hs.reduce((a, h) => a + h.precip, 0); return p > 0 ? hs.reduce((a, h) => a + h.precip * (h.snowShare || 0), 0) / p : 0; })(),
       pop: Math.max(...hs.map((h) => h.pop)),
       pwin,
       wind: Math.max(...hs.map((h) => h.wind)),
@@ -2272,6 +2323,8 @@ __m['meteogram'] = (() => {
 // Aikatulkinta: lämpötila, tuuli ja symboli ovat hetkiarvoja (x = tasatunti). Sadepalkki rivistä j kattaa välin [t_j, t_j+1 h).
 // Kaikki mitat ovat CSS-pikseleitä: viewBox = säiliön leveys, joten tekstit pysyvät terävinä eikä mitään skaalata.
 
+const { fmtAmount, fmtAmountShort, cap } = __m['util'];
+
 const WD = ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'];
 const SEV = ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'fog', 'drizzle', 'rain_light', 'snow_light', 'sleet', 'rain', 'snow', 'rain_heavy', 'snow_heavy', 'thunder'];
 const NAMES = { clear: 'selkeää', mostly_clear: 'enimmäkseen selkeää', partly_cloudy: 'puolipilvistä', mostly_cloudy: 'enimmäkseen pilvistä', overcast: 'pilvistä', fog: 'sumua', drizzle: 'tihkua', rain_light: 'heikkoa vesisadetta', rain: 'vesisadetta', rain_heavy: 'kovaa vesisadetta', sleet: 'räntää', snow_light: 'heikkoa lumisadetta', snow: 'lumisadetta', snow_heavy: 'kovaa lumisadetta', thunder: 'ukkosta' };
@@ -2287,7 +2340,6 @@ const RANGES = {
 const r1 = (x) => Math.round(x * 10) / 10;
 const num = (x, d = 0) => (Math.round(Math.abs(x) * 10 ** d) / 10 ** d).toFixed(d).replace('.', ',');
 const fmtT = (t) => { const r = Math.round(t); return r === 0 ? '0°' : (r < 0 ? '−' : '+') + Math.abs(r) + '°'; };
-const fmtMmv = (v) => (v < 0.05 ? '0 mm' : num(v, v < 10 ? 1 : 0) + ' mm');
 const pseudoMs = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10), +iso.slice(11, 13), +(iso.slice(14, 16) || 0));
 const hourOf = (iso) => +iso.slice(11, 13);
 const wdOf = (iso) => WD[new Date(iso.slice(0, 10) + 'T00:00:00Z').getUTCDay()];
@@ -2501,7 +2553,7 @@ function meteogram(hours, o = {}) {
   if (bestB >= 0 && bins[bestB].precip >= 0.3) {
     const b = bins[bestB];
     const x = Math.min(padL + plotW - 20, Math.max(padL + 70, xAt(bestB) + bw / 2)); // vasemmassa yläkulmassa on asteikon teksti
-    out.push(`<text ${cls('mg-tx mg-pv')} x="${r1(x)}" y="${r1(yPrec + H.precip - 4 - ph(Math.max(b.precip, b.precipHi)) - 4)}" text-anchor="middle" font-size="${fs}">${fmtMmv(b.precip)}</text>`);
+    out.push(`<text ${cls('mg-tx mg-pv')} x="${r1(x)}" y="${r1(yPrec + H.precip - 4 - ph(Math.max(b.precip, b.precipHi)) - 4)}" text-anchor="middle" font-size="${fs}">${fmtAmountShort(b.precip, b.snowShare)}</text>`);
   }
 
   // --- tuuli ---
@@ -2575,7 +2627,7 @@ function meteogram(hours, o = {}) {
     const b = bins[j];
     const a = hourOf(b.t), z = hourOf(b.t1);
     const when = `${wdOf(b.t)} ${dm(b.t)} klo ${String(a).padStart(2, '0')}–${String(z).padStart(2, '0')}`;
-    const rain = b.precip >= 0.1 ? `${fmtMmv(b.precip)}${b.pop >= 0.1 ? ` (${Math.round(b.pop * 100)} %)` : ''}` : 'ei sadetta';
+    const rain = b.precip >= 0.1 ? `${fmtAmount(b.precip, b.snowShare)}${b.pop >= 0.1 ? ` (${Math.round(b.pop * 100)} %)` : ''}` : 'ei sadetta';
     const g = b.gust - b.wind >= 4 ? ` (puuskat ${Math.round(b.gust)})` : '';
     return { when, temp: fmtT(b.tMid), sym: NAMES[b.sym], rain, wind: `${Math.round(b.wind)} m/s${g}`, from: compassFrom(b.dir), dir: b.dir,
       aria: `${when}: ${NAMES[b.sym]}, ${fmtT(b.tMid)}, ${rain}, tuuli ${Math.round(b.wind)} metriä sekunnissa${b.dir != null ? ' ' + compassFrom(b.dir) : ''}${g}` };
@@ -2583,8 +2635,9 @@ function meteogram(hours, o = {}) {
   const tmax = Math.max(...tp.map((p) => p.v)), tmin = Math.min(...tp.map((p) => p.v));
   const wet = bins.filter((b) => b.precip >= 0.2);
   const total = bins.reduce((s, b) => s + b.precip, 0);
+  const totalSnow = total > 0 ? bins.reduce((s, b) => s + b.precip * (b.snowShare || 0), 0) / total : 0;
   const label = range === '24h' ? 'Seuraavat 24 tuntia' : range === '48h' ? 'Seuraavat 48 tuntia' : 'Seuraavat 7 päivää';
-  const summary = `${label}: lämpötila ${fmtT(tmin)} … ${fmtT(tmax)}. ` + (wet.length ? `Sadetta yhteensä noin ${fmtMmv(total)}, ensimmäisenä ${wdOf(wet[0].t)} klo ${String(hourOf(wet[0].t)).padStart(2, '0')}. ` : 'Merkittävää sadetta ei odoteta. ') + `Tuuli enimmillään ${Math.round(Math.max(...bins.map((b) => b.wind)))} m/s.`;
+  const summary = `${label}: lämpötila ${fmtT(tmin)} … ${fmtT(tmax)}. ` + (wet.length ? `${cap(fmtAmount(total, totalSnow))} yhteensä, ensimmäisenä ${wdOf(wet[0].t)} klo ${String(hourOf(wet[0].t)).padStart(2, '0')}. ` : 'Merkittävää sadetta ei odoteta. ') + `Tuuli enimmillään ${Math.round(Math.max(...bins.map((b) => b.wind)))} m/s.`;
   return { svg, width: W, height, bins, readout, summary, icons, inspect: inspect >= 0 ? inspect : null, geom: { padL, plotW, bw, N, ySym, yTemp, yPrec, yWind }, top };
 }
 return { RANGES, monotonePath, meteogram };
@@ -5371,7 +5424,7 @@ __m['ai'] = (() => {
 // ai.js: Gemini-kutsut suoraan selaimesta omalla avaimella (avain pysyy vain tämän laitteen selaimessa).
 // Tekoäly saa valmiin, koodilla lasketun datan ja selittää sen. Se ei laske lämpötiloja itse.
 
-const { store, defaultFetch, weekday, localNow } = __m['util'];
+const { store, defaultFetch, weekday, localNow, snowCm } = __m['util'];
 const { nowPosition, snapshot, modelRows, modelDaily, SYMBOLS } = __m['blend'];
 const { hourAir, airWindow, POLLEN } = __m['airquality'];
 const { accuracyInfo } = __m['validation'];
@@ -5532,8 +5585,8 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
  */
 function compactForecast(fc, nowMs, { hours = 48, results = null, air = null, warnings = [], accuracy = null } = {}) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
-  const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
-  const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(d.wind), SYMBOLS[d.sym]]);
+  const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), r1(snowCm(h.precip, h.snowShare)), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
+  const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(snowCm(d.precip, d.snowShare)), r1(d.wind), SYMBOLS[d.sym]]);
   const h0 = fc.hours[idx];
   const next = fc.hours[idx + 1] || h0;
   const out = {
@@ -5542,9 +5595,9 @@ function compactForecast(fc, nowMs, { hours = 48, results = null, air = null, wa
     lampotila_nyt_C: r1(h0.temp + (next.temp - h0.temp) * frac),
     mallien_lampotilahajonta_C: r1(h0.spread),
     malleja_kaytossa: fc.modelsUsed,
-    tunnit_sarakkeet: ['aika', 'lampotila_C', 'tuntuu_C', 'sade_mm', 'sateen_todennakoisyys_%', 'pilvisyys_%', 'tuuli_ms', 'puuskat_ms', 'saa'],
+    tunnit_sarakkeet: ['aika', 'lampotila_C', 'tuntuu_C', 'sade_mm', 'lumi_cm', 'sateen_todennakoisyys_%', 'pilvisyys_%', 'tuuli_ms', 'puuskat_ms', 'saa'],
     tunnit: rows,
-    paivat_sarakkeet: ['paiva', 'viikonpaiva', 'alin_C', 'ylin_C', 'sade_mm', 'tuuli_ms', 'saa'],
+    paivat_sarakkeet: ['paiva', 'viikonpaiva', 'alin_C', 'ylin_C', 'sade_mm', 'lumi_cm', 'tuuli_ms', 'saa'],
     paivat: days,
   };
   const ilma = airContext(fc, idx, hours, air);
@@ -5657,6 +5710,7 @@ function systemPrompt({ place, fc, nowMs, results = null, air = null, warnings =
     `Paikka: ${placeLabel(place)}. Paikallinen aika nyt: ${weekday(ln.date, true)} ${ln.date} klo ${ln.iso.slice(11)} (${fc.tz}). Kaikki datan ajat ovat tämän paikan paikallista aikaa.`,
     'Kirjoita selkeää, ystävällistä suomea. Ole ytimekäs: yleensä 3–6 lausetta. Käytä lämpötiloissa etumerkkiä (+5°, −3°) ja tuulessa yksikköä m/s.',
     'Jos mallit eroavat toisistaan (hajonta suuri), mainitse epävarmuus lyhyesti.',
+    'sade_mm on sateen vesimäärä. Lumisateesta kerro lumen määrä senttimetreinä (lumi_cm, arvio: 1 mm vettä ≈ 0,7 cm lunta); räntäsateesta millimetrit ja lumen osuus senttimetreinä.',
     'Voit käyttää **lihavointia** ja lyhyitä luettelomerkkejä. Älä käytä otsikoita.',
     'Jos käyttäjä kysyy muun paikkakunnan kuin nykyisen paikan säästä, hae data get_forecast-työkalulla.',
     '',
@@ -6571,7 +6625,7 @@ const { parseQuestion } = __m['nlu'];
 const { nowPosition, snapshot, SYMBOLS, wetSpans, rainSpansFrom, modelWindow, modelSeries, describeNow, describeDay } = __m['blend'];
 const { lightPrecip } = __m['headline'];
 const { sunEvents, dayLengthMs, moonInfo } = __m['sun'];
-const { fmtTemp, fmtNum, fmtMm, windFrom, weekday, fmtDM, addDays, cap, localNow, zonedToUtcMs } = __m['util'];
+const { fmtTemp, fmtNum, fmtMm, fmtQty, fmtAmount, windFrom, weekday, fmtDM, addDays, cap, localNow, zonedToUtcMs } = __m['util'];
 const { placeKey, haversineKm } = __m['geo'];
 const { outfit, slipperyHours } = __m['advice'];
 const { matchInflected, fold } = __m['gazetteer'];
@@ -6928,6 +6982,9 @@ function modelStats(X, from, to) {
 }
 
 /** Lumisadetta senttimetreinä mallien omista lumisadearvoista (painotettu keskiarvo). */
+/** Lumen osuus jakson sateesta (facts: snowW = lumena tuleva vesi). */
+const shareOf = (f) => (f.precip > 0 ? f.snowW / f.precip : 0);
+
 function snowCm(X, from, to) {
   let sw = 0;
   let sv = 0;
@@ -6994,9 +7051,9 @@ function rainLine(X, from, to, { snow = false, refDate = null } = {}) {
   let spans = wetSpans(fc, from, to);
   if (snow) spans = spans.filter((s) => s.kind === 'snow' || s.kind === 'sleet');
   const f = facts(fc, from, to);
-  if (!spans.length) return { text: snow ? 'ei lumisadetta' : f.precip >= 0.1 ? `ei merkittävää sadetta (yhteensä ${fmtMm(f.precip)})` : 'ei sadetta', spans, f };
+  if (!spans.length) return { text: snow ? 'ei lumisadetta' : f.precip >= 0.1 ? `ei merkittävää sadetta (yhteensä ${fmtQty(f.precip, shareOf(f))})` : 'ei sadetta', spans, f };
   const parts = spans.slice(0, 3).map((s) => {
-    const mm = s.total >= 0.1 ? `, noin ${fmtMm(s.total)}` : '';
+    const mm = s.total >= 0.1 ? `, noin ${fmtQty(s.total, s.total > 0 ? s.snowW / s.total : 0)}` : '';
     const peak = Math.max(...fc.hours.slice(s.start, s.end + 1).map((h) => h.precip));
     const all = s.start <= from + 1 && s.end >= to - 1 && to - from >= 5;
     return `${intensity(peak)} ${KIND_WORD[s.kind]} ${all ? 'koko ajan' : spanText(X, s.start, s.end, refDate)}${mm}`;
@@ -7026,7 +7083,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
     }
     out.push(`**${head}:**`);
     out.push(...per.map((x) => `- **${dayHead(x.d.date, X.today)}**: ${x.r.text}`));
-    if (!snow && tot.precip >= 0.1) out.push(`Yhteensä noin ${fmtMm(tot.precip)} koko jaksolla.`);
+    if (!snow && tot.precip >= 0.1) out.push(`Yhteensä noin ${fmtQty(tot.precip, shareOf(tot))} koko jaksolla.`);
     return out;
   }
   if (!snow && w.label === 'nyt' && !q.flags.umbrella) return rainNowNext(X, w);
@@ -7048,7 +7105,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
     } else if ((lp = lightPrecip(fc, Math.max(w.from, now ?? w.from), w.to))) {
       // Heikkoa tihkua (sama raja kuin tuntikuvakkeella ja etusivun otsikolla): ei "ei sada", mutta ei sateenvarjoakaan
       const noun = { rain: 'tihkua', sleet: 'heikkoa räntää', snow: 'heikkoa lumisadetta' }[lp.kind];
-      line = `**${head} vain ${noun}:** ${spanText(X, lp.start, lp.end, ref)}, yhteensä noin ${fmtMm(f.precip)}. ${trange(f.tmin, f.tmax)}.`;
+      line = `**${head} vain ${noun}:** ${spanText(X, lp.start, lp.end, ref)}, yhteensä noin ${fmtQty(f.precip, shareOf(f))}. ${trange(f.tmin, f.tmax)}.`;
       if (q.flags.umbrella) line = `Ei välttämättä: kevyt huppu tai sadetakki riittää. ${line}`;
       out.push(line);
       return out;
@@ -7084,7 +7141,7 @@ function composeRain(X, w, q, { snow = false } = {}) {
       const cm = snowCm(X, w.from, w.to);
       if (cm != null && cm >= 0.1) out.push(`Lunta kertyy mallien mukaan noin ${cm < 1 ? 'alle 1' : fmtNum(cm)} cm.`);
     } else {
-      out.push(`Yhteensä noin ${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}.`);
+      out.push(`Yhteensä noin ${fmtQty(f.precip, shareOf(f))}, todennäköisyys enintään ${pct(f.popMax)}.`);
     }
   }
   if (ms.n >= 3) out.push(ms.wet === ms.n ? `Kaikki ${ms.n} mallia ennustavat sadetta.` : `${ms.wet}/${ms.n} mallia ennustaa sadetta.`);
@@ -7317,7 +7374,7 @@ function composeOutdoor(X, w, q) {
   const describe = (c) => {
     const f = facts(fc, c.i, c.to);
     const bits = [fmtTemp(f.tavg)];
-    bits.push(f.precip >= 0.2 ? `sadetta ${fmtMm(f.precip)}` : 'ei sadetta');
+    bits.push(f.precip >= 0.2 ? fmtAmount(f.precip, shareOf(f)) : 'ei sadetta');
     bits.push(`tuuli ${mps(f.windMax)}`);
     if (!fc.hours[c.i].isDay) bits.push('pimeää');
     return `**${spanText(X, c.i, c.to, refDateOf(X, w), { range: true })}** (${bits.join(', ')})`;
@@ -7635,7 +7692,7 @@ function composeSummary(X, w) {
   if (w.kind === 'days') {
     return dayList(X, w, (d) => {
       const f = facts(fc, d.from, d.to);
-      const rain = f.precip >= 0.1 ? `, sadetta ${fmtMm(f.precip)}` : '';
+      const rain = f.precip >= 0.1 ? `, ${fmtAmount(f.precip, shareOf(f))}` : '';
       return `${SYMBOLS[f.sym].toLowerCase()}, ${trange(f.tmin, f.tmax)}${rain}, tuuli enintään ${mps(f.windMax)}`;
     });
   }
@@ -7650,7 +7707,7 @@ function composeSummary(X, w) {
   const wholeDay = w.from === fc.days.find((d) => d.date === dayDate)?.from && w.to === fc.days.find((d) => d.date === dayDate)?.to;
   if (wholeDay) return [describeDay(fc, dayDate, nowMs).join(' ')];
   const f = facts(fc, w.from, w.to);
-  const rain = f.precip >= 0.1 ? ` Sadetta ${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}.` : ' Sadetta ei odoteta.';
+  const rain = f.precip >= 0.1 ? ` ${cap(fmtAmount(f.precip, shareOf(f)))}, todennäköisyys enintään ${pct(f.popMax)}.` : ' Sadetta ei odoteta.';
   return [`${cap(w.label)}: ${SYMBOLS[f.sym].toLowerCase()}, ${trange(f.tmin, f.tmax)}.${rain} Tuuli enintään ${mps(f.windMax)}.`];
 }
 
@@ -8198,7 +8255,7 @@ function composeCompareGeneric(items, intent, q, nowMs) {
     let text;
     if (intent === 'rain' || intent === 'snow') {
       v = f.precip;
-      text = f.precip >= 0.1 ? `${fmtMm(f.precip)}, todennäköisyys enintään ${pct(f.popMax)}` : 'ei sadetta';
+      text = f.precip >= 0.1 ? `${fmtQty(f.precip, shareOf(f))}, todennäköisyys enintään ${pct(f.popMax)}` : 'ei sadetta';
     } else if (intent === 'wind') {
       v = f.windMax;
       text = `tuuli enintään ${mps(f.windMax)}, puuskissa ${mps(f.gustMax)}`;
@@ -9952,7 +10009,7 @@ __m['views'] = (() => {
 // views.js: näkymät HTML-merkkijonoina. Puhtaita funktioita: sama syöte antaa saman HTML:n.
 // Kaikki dynaaminen teksti kulkee esc()-funktion kautta.
 
-const { escapeHtml: esc, fmtTemp, fmtNum, fmtMm, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } = __m['util'];
+const { escapeHtml: esc, fmtTemp, fmtNum, fmtMm, fmtAmount, fmtAmountShort, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } = __m['util'];
 const { SYMBOLS, nowPosition, snapshot, modelRows, describeNow, describeDay, describeHour, popText } = __m['blend'];
 const { homeHeadline, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, tomorrowHero, tomorrowWindow } = __m['headline'];
 const { icon, icon3d } = __m['icons'];
@@ -10317,7 +10374,7 @@ function meteoHtml({ fc, nowMs, range = '24h', inspectIso = null, width = 360, c
 function hourDetailsHtml(fc, i, { now = false, nowMs, fetchedAt = 0, loading = false, obs = null, air = null } = {}) {
   const h = fc.hours[i];
   const gust = h.gust - h.wind >= 3 ? `, puuskat ${fmtNum(h.gust)} m/s` : '';
-  const rain = h.precip >= 0.05 ? `Sade ${fmtMm(h.precip)} tunnissa · ${popText(h)}` : h.pop >= 0.15 ? `Ei sadetta todennäköisesti · ${popText(h)}` : 'Ei sadetta';
+  const rain = h.precip >= 0.05 ? `${cap(fmtAmount(h.precip, h.snowShare))} tunnissa · ${popText(h)}` : h.pop >= 0.15 ? `Ei sadetta todennäköisesti · ${popText(h)}` : 'Ei sadetta';
   const spread = Number.isFinite(h.spread) ? ` · mallien ero ${fmtNum(h.spread, 1)}°` : '';
   const q = `Millainen sää on ${now ? 'nyt' : `klo ${hr(h.t)}`}?`;
   return `<div class="hv-more" id="hm-${esc(h.t)}"><ul class="plain">
@@ -10452,11 +10509,11 @@ function dayHoursHtml({ fc, nowMs, day, air = null }) {
   const hours = fc.hours.filter((h, i) => h.t.slice(0, 10) === day.date && (day.date !== local.date || i >= idx));
   if (!hours.length) return '';
   const wind = Math.max(...hours.map((h) => h.wind || 0));
-  const bits = [`ylin ${fmtTemp(day.tmax)}, alin ${fmtTemp(day.tmin)}`, day.precip >= 0.1 ? `sadetta ${fmtMm(day.precip)}` : 'ei merkittävää sadetta', `tuulta enintään ${fmtNum(wind)} m/s`, ...dayAirBits(fc, air, day)];
+  const bits = [`ylin ${fmtTemp(day.tmax)}, alin ${fmtTemp(day.tmin)}`, day.precip >= 0.1 ? fmtAmount(day.precip, day.snowShare) : 'ei merkittävää sadetta', `tuulta enintään ${fmtNum(wind)} m/s`, ...dayAirBits(fc, air, day)];
   const cells = hours.map((h) => {
-    const p = h.precip >= 0.1 ? fmtMm(h.precip).replace(' mm', '') : '';
-    return `<div class="hr" role="listitem" data-iso="${esc(h.t)}" aria-label="${esc(`klo ${hr(h.t)}, ${SYMBOLS[h.sym]}, ${fmtTemp(h.temp)}${p ? `, sadetta ${p} mm` : ''}`)}">
-      <span class="hr-t">${hh(h.t)}</span>${icon3d(h.sym, h.isDay, 0)}<span class="hr-temp">${esc(fmtTemp(h.temp))}</span><span class="hr-p">${p ? esc(p) + ' mm' : ''}</span></div>`;
+    const p = h.precip >= 0.1 ? fmtAmountShort(h.precip, h.snowShare) : ''; // lumi senttimetreinä, vesi ja räntä millimetreinä
+    return `<div class="hr" role="listitem" data-iso="${esc(h.t)}" aria-label="${esc(`klo ${hr(h.t)}, ${SYMBOLS[h.sym]}, ${fmtTemp(h.temp)}${p ? `, ${fmtAmount(h.precip, h.snowShare)}` : ''}`)}">
+      <span class="hr-t">${hh(h.t)}</span>${icon3d(h.sym, h.isDay, 0)}<span class="hr-temp">${esc(fmtTemp(h.temp))}</span><span class="hr-p">${p ? esc(p) : ''}</span></div>`;
   });
   return `<div class="day-hours" id="dh-${esc(day.date)}" role="region" aria-label="${esc(`Tuntiennuste ${weekday(day.date)} ${fmtDM(day.date)}`)}">
     <p class="dh-sum">${esc(bits.join(' · '))}</p><div class="dstrip" role="list" tabindex="0" aria-label="Päivän tunnit" data-date="${esc(day.date)}">${cells.join('')}</div></div>`;
@@ -10478,12 +10535,12 @@ function weekPageHtml({ fc, nowMs, open = null, air = null }) {
     const name = k === 0 ? 'Tänään' : cap(weekday(d.date));
     const sub = k === 0 ? `${weekday(d.date)} ${fmtDM(d.date)}` : fmtDM(d.date);
     const wetSym = /rain|drizzle|sleet|snow|thunder/.test(d.sym);
-    const rain = wetSym && d.precip >= 0.1 ? fmtMm(d.precip) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
+    const rain = wetSym && d.precip >= 0.1 ? fmtAmountShort(d.precip, d.snowShare) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
     const slip = daySlippery(fc, d);
     const expanded = open === d.date;
     const dot = d.date === today ? `<i class="wd-now" style="left:${Math.max(0, Math.min(100, pos(nowT))).toFixed(1)}%" aria-hidden="true"></i>` : '';
     // Nimi = näkyvä päivä + piiloteksti (WCAG 2.5.3); avautumisen tila kerrotaan aria-expandedilla.
-    const label = `, ${SYMBOLS[d.sym]}, alin ${fmtTemp(d.tmin)}, ylin ${fmtTemp(d.tmax)}${rain ? `, sade ${rain}` : ''}${slip ? ', liukasta' : ''}`;
+    const label = `, ${SYMBOLS[d.sym]}, alin ${fmtTemp(d.tmin)}, ylin ${fmtTemp(d.tmax)}${wetSym && d.precip >= 0.1 ? `, ${fmtAmount(d.precip, d.snowShare)}` : rain ? `, sade ${rain}` : ''}${slip ? ', liukasta' : ''}`;
     return `<div class="wd-item"><button class="wd" type="button" data-act="day" data-date="${esc(d.date)}" aria-expanded="${expanded}" aria-controls="dh-${esc(d.date)}">
       <span class="wd-n"><b>${esc(name)}</b> <small>${esc(sub)}</small></span>${icon3d(d.sym, true, 0)}<span class="sr-only">${esc(label)}</span>
       <span class="wd-r" aria-hidden="true"><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin))}</em><em class="hi">${esc(fmtTemp(d.tmax))}</em></span>${dot}</span>
@@ -13438,8 +13495,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.4.3';
-const BUILD = '7f971531c3'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.5.0';
+const BUILD = '8b8034abdd'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

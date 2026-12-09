@@ -1,7 +1,7 @@
 // ai.js: Gemini-kutsut suoraan selaimesta omalla avaimella (avain pysyy vain tämän laitteen selaimessa).
 // Tekoäly saa valmiin, koodilla lasketun datan ja selittää sen. Se ei laske lämpötiloja itse.
 
-import { store, defaultFetch, weekday, localNow } from './util.js';
+import { store, defaultFetch, weekday, localNow, snowCm } from './util.js';
 import { nowPosition, snapshot, modelRows, modelDaily, SYMBOLS } from './blend.js';
 import { hourAir, airWindow, POLLEN } from './airquality.js';
 import { accuracyInfo } from './validation.js';
@@ -162,8 +162,8 @@ const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
  */
 export function compactForecast(fc, nowMs, { hours = 48, results = null, air = null, warnings = [], accuracy = null } = {}) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
-  const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
-  const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(d.wind), SYMBOLS[d.sym]]);
+  const rows = fc.hours.slice(idx, idx + hours).map((h) => [h.t.slice(5, 16).replace('T', ' '), r1(h.temp), r1(h.feels), r1(h.precip), r1(snowCm(h.precip, h.snowShare)), Math.round(h.pop * 100), Math.round(h.cloud), r1(h.wind), r1(h.gust), SYMBOLS[h.sym]]);
+  const days = fc.days.slice(0, 7).map((d) => [d.date, weekday(d.date, true), r1(d.tmin), r1(d.tmax), r1(d.precip), r1(snowCm(d.precip, d.snowShare)), r1(d.wind), SYMBOLS[d.sym]]);
   const h0 = fc.hours[idx];
   const next = fc.hours[idx + 1] || h0;
   const out = {
@@ -172,9 +172,9 @@ export function compactForecast(fc, nowMs, { hours = 48, results = null, air = n
     lampotila_nyt_C: r1(h0.temp + (next.temp - h0.temp) * frac),
     mallien_lampotilahajonta_C: r1(h0.spread),
     malleja_kaytossa: fc.modelsUsed,
-    tunnit_sarakkeet: ['aika', 'lampotila_C', 'tuntuu_C', 'sade_mm', 'sateen_todennakoisyys_%', 'pilvisyys_%', 'tuuli_ms', 'puuskat_ms', 'saa'],
+    tunnit_sarakkeet: ['aika', 'lampotila_C', 'tuntuu_C', 'sade_mm', 'lumi_cm', 'sateen_todennakoisyys_%', 'pilvisyys_%', 'tuuli_ms', 'puuskat_ms', 'saa'],
     tunnit: rows,
-    paivat_sarakkeet: ['paiva', 'viikonpaiva', 'alin_C', 'ylin_C', 'sade_mm', 'tuuli_ms', 'saa'],
+    paivat_sarakkeet: ['paiva', 'viikonpaiva', 'alin_C', 'ylin_C', 'sade_mm', 'lumi_cm', 'tuuli_ms', 'saa'],
     paivat: days,
   };
   const ilma = airContext(fc, idx, hours, air);
@@ -287,6 +287,7 @@ export function systemPrompt({ place, fc, nowMs, results = null, air = null, war
     `Paikka: ${placeLabel(place)}. Paikallinen aika nyt: ${weekday(ln.date, true)} ${ln.date} klo ${ln.iso.slice(11)} (${fc.tz}). Kaikki datan ajat ovat tämän paikan paikallista aikaa.`,
     'Kirjoita selkeää, ystävällistä suomea. Ole ytimekäs: yleensä 3–6 lausetta. Käytä lämpötiloissa etumerkkiä (+5°, −3°) ja tuulessa yksikköä m/s.',
     'Jos mallit eroavat toisistaan (hajonta suuri), mainitse epävarmuus lyhyesti.',
+    'sade_mm on sateen vesimäärä. Lumisateesta kerro lumen määrä senttimetreinä (lumi_cm, arvio: 1 mm vettä ≈ 0,7 cm lunta); räntäsateesta millimetrit ja lumen osuus senttimetreinä.',
     'Voit käyttää **lihavointia** ja lyhyitä luettelomerkkejä. Älä käytä otsikoita.',
     'Jos käyttäjä kysyy muun paikkakunnan kuin nykyisen paikan säästä, hae data get_forecast-työkalulla.',
     '',

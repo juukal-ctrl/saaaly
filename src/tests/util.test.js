@@ -75,3 +75,37 @@ test('mdToHtml estää HTML-injektion', () => {
   assert.ok(!out.includes('<img'));
   assert.ok(out.includes('&lt;script&gt;'));
 });
+
+test('lumi senttimetreinä: lumi cm (ja vesi suluissa), räntä mm ja lumen osuus, vesisade mm', async () => {
+  const { fmtAmount, fmtAmountShort, fmtQty, snowCm, precipKind, SNOW_CM_PER_MM } = await import('../js/util.js');
+  assert.equal(SNOW_CM_PER_MM, 0.7);
+  assert.equal(precipKind(0.8), 'snow');
+  assert.equal(precipKind(0.4), 'sleet');
+  assert.equal(precipKind(0.1), 'rain');
+  assert.ok(Math.abs(snowCm(2, 1) - 1.4) < 1e-9);
+  assert.equal(fmtAmount(2, 1), 'lunta 1,4 cm (vettä 2,0 mm)');
+  assert.equal(fmtAmount(2, 0.4), 'räntää 2,0 mm (lunta noin 0,6 cm)');
+  assert.equal(fmtAmount(1.2, 0), 'sadetta 1,2 mm');
+  assert.equal(fmtAmountShort(20, 1), '14 cm');
+  assert.equal(fmtAmountShort(2, 0.4), '2,0 mm');
+  assert.equal(fmtQty(2, 1), '1,4 cm lunta (vettä 2,0 mm)');
+  assert.equal(fmtQty(2, 0.4), '2,0 mm räntää (lunta noin 0,6 cm)');
+  assert.equal(fmtQty(2, 0), '2,0 mm');
+});
+
+test('lumisateella näkymät ja chat kertovat lumen senttimetreinä', async () => {
+  const { MODELS } = await import('../js/models.js');
+  const { syntheticResponse } = await import('../js/demo.js');
+  const { parseModelResponse } = await import('../js/weather.js');
+  const { blendForecast } = await import('../js/blend.js');
+  const { weekPageHtml } = await import('../js/views.js');
+  const { answerQuestion } = await import('../js/answer.js');
+  const now = Date.UTC(2026, 11, 3, 10, 0);
+  const results = MODELS.map((m) => ({ model: m, ok: true, id: m.ids[0], data: parseModelResponse(syntheticResponse({ lat: 60.45, lon: 22.27, modelId: m.ids[0], nowMs: now, scenario: 'snow' }), m.ids[0]), ms: 1 }));
+  const fc = blendForecast(results, { nowMs: now });
+  assert.ok(fc.days[0].snowShare >= 0.6, `lumen osuus ${fc.days[0].snowShare}`);
+  const week = weekPageHtml({ fc, nowMs: now });
+  assert.match(week, /\d+(,\d)? cm/, 'viikkolistassa lumi senttimetreinä');
+  const a = await answerQuestion('Paljonko sataa tänään?', { place: { name: 'Turku', lat: 60.45, lon: 22.27 }, fc, results, nowMs: now, geocode: async () => [], forecastFor: async () => null });
+  assert.match(a.text, /cm/, a.text);
+});

@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.5.0 – Lumen määrä senttimetreinä
+
+- **Lumisade kerrotaan senttimetreinä.** Aiemmin sovellus kertoi kaikesta sateesta vain vesimäärän millimetreinä. Nyt lumisateesta näkyy lumen määrä: "Lunta 0,7 cm (vettä 1,1 mm) tunnissa", päivän rivillä "lunta 18 cm (vettä 26 mm)" ja viikkolistassa "18 cm". Räntäsateesta näkyy vesimäärä ja arvio lumen osuudesta: "räntää 2,0 mm (lunta noin 0,6 cm)".
+- Sama koskee sääkaaviota, chatin vastauksia ("Yhteensä noin 1,4 cm lunta (vettä 2,0 mm)") ja Geminille annettavaa dataa.
+- Lumen syvyys on arvio: 1 mm vettä on noin 0,7 cm lunta, sama kerroin kuin säämallien lumisademuuttujassa. Märkä nuoska painuu vähemmäksi ja kova pakkaslumi on kuohkeampaa.
+
 ## 1.4.3 – Rännälle oma kuvake
 
 - Räntä näkyy nyt omalla 3D-kuvakkeellaan: pilvi, jonka alla pisara, lumihiutale ja pisara. Aiemmin räntä käytti sadekuvaketta, joten sitä ei erottanut vesisateesta. Kuvake on koottu sade- ja lumikuvakkeista, joten se on samaa tyyliä (päivä- ja yöversio).

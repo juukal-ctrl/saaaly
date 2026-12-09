@@ -374,6 +374,8 @@ export function blendForecast(results, { nowMs } = {}) {
       tmin: Math.min(...hs.map((h) => h.temp)),
       tmax: Math.max(...hs.map((h) => h.temp)),
       precip: hs.reduce((a, h) => a + h.precip, 0),
+      // Lumen osuus päivän sateesta (vesimäärällä painotettuna): lumen määrä senttimetreinä util.js snowCm
+      snowShare: (() => { const p = hs.reduce((a, h) => a + h.precip, 0); return p > 0 ? hs.reduce((a, h) => a + h.precip * (h.snowShare || 0), 0) / p : 0; })(),
       pop: Math.max(...hs.map((h) => h.pop)),
       pwin,
       wind: Math.max(...hs.map((h) => h.wind)),
