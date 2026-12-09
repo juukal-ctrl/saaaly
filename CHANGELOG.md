@@ -1,5 +1,10 @@
 # Muutosloki
 
+## 1.5.1 – Koko näytön tila
+
+- Aloitusnäytöltä avattu SääÄly käyttää nyt koko näyttöä: puhelimen yläpalkki (kello, akku) ja alapalkki (navigointinapit) ovat piilossa, ja taivas ja sivukuutio täyttävät koko ruudun. Palkit saa hetkeksi esiin pyyhkäisemällä näytön ylä- tai alareunasta; Androidin takaisin-ele toimii kuten ennenkin. Sisältö väistää kameran loven.
+- Muutos tulee voimaan, kun Chrome päivittää asennetun sovelluksen (yleensä muutaman päivän sisällä), tai heti, kun sovelluksen poistaa aloitusnäytöltä ja lisää uudelleen.
+
 ## 1.5.0 – Lumen määrä senttimetreinä
 
 - **Lumisade kerrotaan senttimetreinä.** Aiemmin sovellus kertoi kaikesta sateesta vain vesimäärän millimetreinä. Nyt lumisateesta näkyy lumen määrä: "Lunta 0,7 cm (vettä 1,1 mm) tunnissa", päivän rivillä "lunta 18 cm (vettä 26 mm)" ja viikkolistassa "18 cm". Räntäsateesta näkyy vesimäärä ja arvio lumen osuudesta: "räntää 2,0 mm (lunta noin 0,6 cm)".

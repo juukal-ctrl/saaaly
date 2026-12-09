@@ -131,3 +131,13 @@ test('CSP:n sallimat osoitteet ovat täsmälleen ne, joita koodi käyttää (ei 
   for (const h of used) if (!LINK_ONLY.has(h)) assert.ok(allowed.includes(h), `koodi käyttää osoitetta ${h}, jota CSP ei salli (lisää se tools/build.mjs:n CSP_CONNECT-listaan tai LINK_ONLY, jos kyse on vain linkistä)`);
   for (const h of allowed) assert.ok(used.has(h), `CSP sallii osoitteen ${h}, jota koodi ei käytä (poista se tools/build.mjs:stä)`);
 });
+
+test('sovellus avautuu koko näytön tilassa (puhelimen ylä- ja alapalkki piilossa), ja sisältö väistää kameran loven', () => {
+  const m = JSON.parse(readFileSync(join(root, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(m.display, 'fullscreen');
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  assert.match(html, /viewport-fit=cover/);
+  const css = readFileSync(join(root, 'css/app.css'), 'utf8');
+  assert.match(css, /env\(safe-area-inset-top\)/);
+  assert.match(css, /env\(safe-area-inset-bottom\)/);
+});
