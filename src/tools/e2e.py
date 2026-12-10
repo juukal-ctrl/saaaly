@@ -1184,7 +1184,7 @@ with sync_playwright() as pw:
         ready(page8)
         expect(page8.locator('.temp')).to_be_visible()
         assert page8.locator('#banner').is_hidden(), 'virheellinen peili ei saa näkyä käyttäjälle ilmoituksena'
-        assert page8.locator('#alerts .alert.off').count() == 0
+        assert page8.locator('#warnBtn.sev-yellow, #warnBtn.sev-orange, #warnBtn.sev-red').count() == 0, 'virheellinen peili ei saa tuottaa virallista varoitusta'
         open_adv(page8)
         page8.click('[data-act=diag]')
         expect(page8.locator('#diag')).to_contain_text('Valmis.', timeout=20000)
@@ -1378,9 +1378,13 @@ with sync_playwright() as pw:
         page10.wait_for_function("() => Boolean(window.__saaaly.state.air.raw)", timeout=8000)
         assert len(air_calls) == 1, air_calls
         assert 'latitude=60.45&longitude=22.27' in air_calls[0], f'sijaintia ei pyöristetty: {air_calls[0]}'
-        own = page10.locator('#alerts .alert.own')
+        # Huomio on yläpalkin kolmiossa (katkoviiva: vain omia huomioita); lista avautuu paneeliin
+        expect(page10.locator('#warnBtn.own')).to_be_visible()
+        page10.click('#warnBtn')
+        own = page10.locator('#warnList .alert.own')
         expect(own).to_contain_text('Huono ilmanlaatu')
         expect(own).to_contain_text('SääÄlyn huomio')
+        page10.keyboard.press('Escape')
         assert page10.locator('#verdict .vair').count() == 0, 'huomio kertoo jo huonosta ilmasta: ei toista pilleriä'
         goto_page(page10, 1)
         page10.click('#strip .hv[data-iso="2026-10-15T08:00"]')
@@ -1395,7 +1399,7 @@ with sync_playwright() as pw:
         ready(page10)
         page10.wait_for_timeout(800)
         assert len(air_calls) == 1, 'ilmanlaatu haettiin uudelleen, vaikka edellinen haku on alle tunnin vanha'
-        expect(page10.locator('#alerts .alert.own')).to_contain_text('Huono ilmanlaatu')
+        expect(page10.locator('#warnBtn')).to_have_attribute('aria-label', re.compile('SääÄlyn huomio'))
         assert not page10.errors, page10.errors[:3]
     check('ilmanlaatu: huomio etusivulla, tunnin ilmapillerit, chat vastaa datasta, haku pyöristetty ja välimuistissa', t_air)
     ctx10.close()
@@ -1407,7 +1411,7 @@ with sync_playwright() as pw:
         ready(page11)
         page11.wait_for_function("() => JSON.parse(localStorage.getItem('saaaly.src') || '{}').air?.fails === 1", timeout=8000)
         assert page11.locator('#banner').is_hidden(), 'lähteen epäonnistuminen ei saa näkyä ilmoituksena'
-        assert page11.locator('#alerts .alert.own').count() == 0
+        assert page11.locator('#warnBtn').is_hidden() or 'ilmanlaatu' not in (page11.get_attribute('#warnBtn', 'aria-label') or '').lower()
         page11.click('.ask-btn')
         ask(page11, 'Onko siitepölyä?')
         expect(page11.locator('.msg.bot').first).to_contain_text('Siitepölytietoa ei juuri nyt saatu', timeout=8000)
@@ -1424,15 +1428,23 @@ with sync_playwright() as pw:
     def t_official():
         page7.goto(BASE)
         ready(page7)
-        row = page7.locator('#alerts .alert.off')
-        expect(row).to_have_count(1, timeout=8000)
+        # Etusivulla vain kolmio (määrä ja väri), ei varoituskortteja
+        btn = page7.locator('#warnBtn')
+        expect(btn).to_have_class(re.compile('sev-orange'), timeout=8000)
+        expect(btn.locator('.wb-n')).to_have_text('1')
+        expect(btn).to_have_attribute('aria-label', re.compile('1 virallinen varoitus, vakavin oranssi'))
+        assert page7.locator('#alerts .alert').count() == 0, 'varoituskortit vievät etusivulta tilaa'
+        btn.click()
+        row = page7.locator('#warnList .alert.off')
+        expect(row).to_have_count(1)
         expect(row).to_contain_text('Ukkosvaroitus')
         expect(row).to_contain_text('Oranssi varoitus')
         expect(row).to_contain_text('Ilmatieteen laitos')
         row.locator('summary').click()
         expect(row).to_contain_text('Voimakkaita ukkoskuuroja')
-        assert page7.locator('#alerts .alert').count() <= 3, 'huomiokaistalla on liikaa rivejä'
-    check('virallinen varoitus näkyy yläkaistalla Ilmatieteen laitoksen merkinnällä', t_official)
+        page7.keyboard.press('Escape')
+        expect(page7.locator('#sheetPanel')).to_be_hidden()
+    check('virallinen varoitus: yläpalkin kolmio (määrä ja väri), lista Ilmatieteen laitoksen merkinnällä paneelissa', t_official)
     ctx7.close()
 
     # Ennusteiden osuvuus: ennen kahta viikkoa vain huomautus, ja epäonnistunut lähde ei näy lainkaan

@@ -9,7 +9,7 @@ import { searchPlaces, reverseGeocode, getPosition, placeKey, haversineKm, FI_CI
 import { sunPosition, moonInfo } from './sun.js';
 import { createSky, skyColors, isLightSky } from './sky.js';
 import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
-import { nextViewport } from './viewport.js';
+import { nextViewport, MIN_TOP_PX } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
 import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
@@ -21,14 +21,14 @@ import { fetchObs } from './observations.js';
 import { fetchAccuracy, VALIDATION_URL } from './validation.js';
 import { fetchAir, airUrl, airWindow, airHighlights, airAlerts, airUsable, AIR_TTL } from './airquality.js';
 import { makeDemoFetch } from './demo.js';
-import { agoText, staleText, selLabel, placeHtml, favListHtml, favCurrentHtml, heroHtml, verdictHtml, alertsHtml, welcomeHtml, aboutSheetHtml, meteoHtml, selectionLines, hoursPageHtml, weekPageHtml, certPageHtml, radarHtml, trackHtml, modelsHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml, modeNote } from './views.js';
+import { agoText, staleText, selLabel, placeHtml, favListHtml, favCurrentHtml, heroHtml, verdictHtml, alertsHtml, alertsBadge, warningsSheetHtml, welcomeHtml, aboutSheetHtml, meteoHtml, selectionLines, hoursPageHtml, weekPageHtml, certPageHtml, radarHtml, trackHtml, modelsHtml, searchSheetHtml, resultsHtml, settingsSheetHtml, chatSheetHtml, messageHtml, typingHtml, chatEmptyHtml, modeNote } from './views.js';
 import { homeHeadline, tomorrowWindow } from './headline.js';
 import { createCube, createCubeChrome } from './cube.js';
 import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.5.2';
+const VERSION = '1.6.0';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -66,6 +66,7 @@ const el = {
   pages: $('#pages'),
   pgHome: $('#pgHome'),
   alerts: $('#alerts'),
+  warnBtn: $('#warnBtn'),
   hero: $('#hero'),
   verdict: $('#verdict'),
   stage: $('#stage'),
@@ -229,9 +230,22 @@ function renderAdvice(fc, now) {
   patch('verdict', el.verdict, hl ? verdictHtml({ hl, air: airHl }) : '');
   // Omat huomiot: säähuomiot ensin samalla tasolla, ilma niiden jälkeen
   const own = [...(v?.alerts || []), ...airAl].sort((a, b) => b.level - a.level);
-  const html = alertsHtml({ alerts: own, official: state.official, officialState: officialState(now), checkedAt: state.warn.fetchedAt || 0, nowMs: now, tz: fc.tz });
-  el.alerts.hidden = !html;
-  if (patch('alerts', el.alerts, html)) sizeStage();
+  // Varoitukset eivät vie etusivulta tilaa: yläpalkissa kolmio (määrä ja väri), lista avautuu paneeliin
+  const wa = { alerts: own, official: state.official, officialState: officialState(now), checkedAt: state.warn.fetchedAt || 0, nowMs: now, tz: fc.tz };
+  state.alertsHtml = alertsHtml(wa);
+  renderWarnBtn(alertsBadge(wa));
+  const wl = state.sheet === 'warnings' ? $('#warnList') : null; // avoin paneeli päivittyy uusiin tietoihin
+  if (wl) patch('warnSheet', wl, state.alertsHtml || '<p class="note">Ei voimassa olevia varoituksia tai huomioita.</p>');
+}
+
+function renderWarnBtn(b) {
+  const btn = el.warnBtn;
+  if (!btn) return;
+  btn.hidden = !b;
+  if (!b) return;
+  btn.className = `warn-btn ${b.cls}`;
+  btn.setAttribute('aria-label', b.label);
+  patch('warnBtn', btn, b.html);
 }
 
 /** Etusivun näyttämö mahtuu ruudulle: korkeus = sivu − varoitusrivi − alapalkki. Leveys seuraa radan kuvasuhdetta (412 x 750). */
@@ -244,7 +258,7 @@ function sizeStage() {
   const H = pg.clientHeight;
   const W = pg.clientWidth;
   if (!H || !W) return;
-  const top = el.alerts.hidden ? 0 : el.alerts.offsetHeight + 6;
+  const top = 0; // varoitukset ovat yläpalkin kolmiossa, eivät vie sivulta tilaa
   const pill = el.fab ? el.fab.getBoundingClientRect().height + 8 : 110;
   // Radan alimmat merkit ovat 94 %:n korkeudella: niiden on jäätävä alapalkin yläpuolelle. Kuvan loppu saa jäädä palkin alle.
   const h = (H - top - pill) / 0.94;
@@ -555,6 +569,7 @@ function renderAll() {
     patch('track', el.track, '');
     el.verdict.hidden = true;
     el.alerts.hidden = true;
+    renderWarnBtn(null);
     patch('verdict', el.verdict, '');
     patch('alerts', el.alerts, '');
     for (const k of ['hourly', 'daily', 'certainty', 'models']) patch(k, el[k], '');
@@ -1267,13 +1282,14 @@ function startTimers() {
 
 let lastFocus = null;
 let hasEntry = false;
-const TITLES = { search: 'Paikkakunta', settings: 'Asetukset', chat: 'Kysy SääÄlyltä', about: 'Tietoja ja tietolähteet' };
+const TITLES = { search: 'Paikkakunta', settings: 'Asetukset', chat: 'Kysy SääÄlyltä', about: 'Tietoja ja tietolähteet', warnings: 'Varoitukset ja huomiot' };
 
 function sheetContent(kind) {
   if (kind === 'search') {
     const cur = findFav(state.favs, state.place);
     return searchSheetHtml({ recent: state.recent, favs: state.favs, wx: state.favs.map((p) => favWxFor(p)), current: cur, place: state.place, isFav: favCheck, full: state.favs.length >= FAV_MAX });
   }
+  if (kind === 'warnings') return warningsSheetHtml(state.alertsHtml);
   if (kind === 'chat') return chatSheetHtml({ mode: aiMode(), hasKey: keyOn(), hasMessages: state.chat.length > 0 });
   if (kind === 'about') return aboutSheetHtml({ version: VERSION, demo: DEMO, sources: ['nowcast', 'warnings', 'obs', 'air', 'accuracy', 'radarmap', 'cloudmap'].map((id) => sourceLine(id, sources.status(id), nowMs())) });
   return settingsSheetHtml({ hasKey: keyOn(), mode: aiMode(), model: aiSettings.model(), refreshMin: state.refreshMin, models: state.models, demo: DEMO, sens: state.sens, anim: store.bool('anim', true) });
@@ -1839,6 +1855,7 @@ const ACTIONS = {
   close: () => closeSheet(),
   'open-search': () => openSheet('search'),
   'open-settings': () => openSheet('settings'),
+  'open-warnings': () => openSheet('warnings'),
   'open-chat': () => openSheet('chat'),
   'open-map': (t) => openMap(t.dataset.tab || 'radar'),
   'open-about': () => openSheet('about'),
@@ -2174,7 +2191,7 @@ function stableViewport() {
   }
   const cs = getComputedStyle(probe);
   const orient = innerWidth > innerHeight ? 'landscape' : 'portrait';
-  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient });
+  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient, minTop: MIN_TOP_PX });
   root.setProperty('--app-h', `${vp.h}px`);
   root.setProperty('--sat', `${vp.sat}px`);
   root.setProperty('--sab', `${vp.sab}px`);

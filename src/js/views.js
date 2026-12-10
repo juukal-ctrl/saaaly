@@ -213,6 +213,30 @@ export function alertsHtml({ alerts = [], official = [], officialState = 'ok', c
   return `<div class="alert-list">${rows.join('')}</div>`;
 }
 
+/**
+ * Yläpalkin varoituskolmio: varoitusten ja huomioiden määrä ja vakavimman väri. Napautus avaa listan (alertsHtml) paneelissa.
+ * Palauttaa { html, label } tai null, jos näytettävää ei ole. Virallisten varoitusten väri: keltainen, oranssi, punainen;
+ * pelkät SääÄlyn omat huomiot katkoviivalla; vanha tai puuttuva varoitustieto "!".
+ */
+export function alertsBadge({ alerts = [], official = [], officialState = 'ok', checkedAt = 0, nowMs = 0 }) {
+  const old = checkedAt && nowMs && nowMs - checkedAt > 90 * 60000;
+  const unknown = officialState === 'unknown' || old;
+  const own = alerts.filter((a) => a.level >= 1);
+  const n = official.length + own.length;
+  if (!n && !unknown) return null;
+  const rank = { Extreme: 3, Severe: 2, Moderate: 1 };
+  const top = official.reduce((m, o) => Math.max(m, rank[o.severity] || 1), 0);
+  const cls = top === 3 ? 'sev-red' : top === 2 ? 'sev-orange' : top === 1 ? 'sev-yellow' : n ? 'own' : 'stale';
+  const word = top === 3 ? 'punainen' : top === 2 ? 'oranssi' : top === 1 ? 'keltainen' : '';
+  const parts = [];
+  if (official.length) parts.push(`${official.length} ${official.length === 1 ? 'virallinen varoitus' : 'virallista varoitusta'}${word ? `, vakavin ${word}` : ''}`);
+  if (own.length) parts.push(`${own.length} ${own.length === 1 ? 'SääÄlyn huomio' : 'SääÄlyn huomiota'}`);
+  if (unknown) parts.push('varoitustietoa ei ole tarkistettu');
+  const label = `Varoitukset: ${parts.join(', ')}`;
+  const tri = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="wb-tri" d="M12 3.2 22 20.5H2z"/><path class="wb-mark" d="M12 9.5v5M12 17.4v.2"/></svg>';
+  return { cls, label, html: `${tri}<b class="wb-n" aria-hidden="true">${n || '!'}</b>` };
+}
+
 /** Etusivun otsikko: kaksi riviä (toiminto + aika) ja pieni lisärivi. Ei laatikoita eikä painikkeita. air: airHighlights()-rivi. */
 export function verdictHtml({ hl, air = [] }) {
   return `<h2 class="vsay"><b>${esc(hl.l1)}</b> <span>${esc(hl.l2)}</span></h2>${hl.small ? `<p class="vsmall">${esc(hl.small)}</p>` : ''}${airPillsHtml(air, 'vair')}`;
@@ -814,6 +838,14 @@ export function welcomeHtml({ cities = [] }) {
 }
 
 /** Tietoja-paneeli: lähteet ja lisenssit, yksityisyys ja rajoitukset. */
+/** Varoitukset ja huomiot -paneeli (avautuu yläpalkin kolmiosta). list: alertsHtml-lista. */
+export function warningsSheetHtml(list) {
+  return `
+    <div class="sheet-head"><h2>Varoitukset ja huomiot</h2><button class="icon-btn" type="button" data-act="close" aria-label="Sulje">${SVG.close}</button></div>
+    <div class="sheet-scroll"><div id="warnList">${list || '<p class="note">Ei voimassa olevia varoituksia tai huomioita.</p>'}</div>
+      <p class="note">Viralliset varoitukset: <a href="${FMI_WARN}" target="_blank" rel="noopener">Ilmatieteen laitos</a>. SääÄlyn huomiot ovat oma laskenta mallidatasta.</p></div>`;
+}
+
 export function aboutSheetHtml({ version, demo, sources = [] }) {
   return `
     <div class="sheet-head"><h2>Tietoja ja tietolähteet</h2><button class="icon-btn" type="button" data-act="close" aria-label="Sulje">${SVG.close}</button></div>

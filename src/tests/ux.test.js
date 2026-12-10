@@ -191,21 +191,22 @@ test('heikko tihku (kuvake näyttää sadetta) ei ole "Kuivaa koko päivän" (ku
   assert.equal(homeHeadline(fc, at(18, 10), { nowcast: dryNow }).l2, 'Kuivaa koko yön.');
 });
 
-test('koko näytön tila: palkkien hetkellinen ilmestyminen ei muuta asettelua, näppäimistö muuttaa', async () => {
-  const { nextViewport, BAR_MAX_PX } = await import('../js/viewport.js');
-  let v = nextViewport(null, { h: 915, top: 32, bottom: 0 });
-  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, 32, 0, 0]);
-  // Palkit näkyvät: ikkuna lyhenee navigointipalkin verran ja varaukset kasvavat -> asettelu ennallaan, kiinteät elementit pysyvät paikallaan
+test('koko näytön tila: palkkien hetkellinen ilmestyminen ei muuta asettelua, näppäimistö muuttaa, kamera ei peitä yläpalkkia', async () => {
+  const { nextViewport, BAR_MAX_PX, MIN_TOP_PX } = await import('../js/viewport.js');
+  // Palkit piilossa: Android ilmoittaa yläreunaksi 0, mutta etukameran vuoksi varataan vähintään MIN_TOP_PX
+  let v = nextViewport(null, { h: 915, top: 0, bottom: 0, minTop: MIN_TOP_PX });
+  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, MIN_TOP_PX, 0, 0]);
+  // Palkit näkyvät: ikkuna lyhenee navigointipalkin verran, tilapalkki 40 px -> yläreuna kasvaa kerran, alareuna ei
   v = nextViewport(v, { h: 867, top: 40, bottom: 48 });
-  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, 32, 0, 48]);
-  // Palkit piiloon: kaikki kuten alussa
-  v = nextViewport(v, { h: 915, top: 32, bottom: 0 });
-  assert.deepEqual([v.h, v.shrink], [915, 0]);
+  assert.deepEqual([v.h, v.sat, v.sab, v.shrink], [915, 40, 0, 48]);
+  // Palkit piiloon: yläreuna pysyy (ei heilu), korkeus ennallaan
+  v = nextViewport(v, { h: 915, top: 0, bottom: 0 });
+  assert.deepEqual([v.h, v.sat, v.shrink], [915, 40, 0]);
   // Näppäimistö: ikkuna lyhenee paljon -> sovellus seuraa, jotta kirjoituskenttä näkyy
-  v = nextViewport(v, { h: 560, top: 32, bottom: 0 });
+  v = nextViewport(v, { h: 560, top: 0, bottom: 0 });
   assert.equal(v.h, 560);
   assert.ok(915 - 560 > BAR_MAX_PX);
   // Asennon vaihto aloittaa alusta
-  v = nextViewport(v, { h: 412, top: 0, bottom: 0, orient: 'landscape' });
-  assert.deepEqual([v.h, v.sat], [412, 0]);
+  v = nextViewport(v, { h: 412, top: 0, bottom: 0, orient: 'landscape', minTop: MIN_TOP_PX });
+  assert.deepEqual([v.h, v.sat], [412, MIN_TOP_PX]);
 });

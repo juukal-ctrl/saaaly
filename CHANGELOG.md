@@ -1,5 +1,10 @@
 # Muutosloki
 
+## 1.6.0 – Varoitukset kolmiossa, etukamera ei peitä yläpalkkia
+
+- **Varoitukset eivät vie etusivulta tilaa.** Varoituskortit on korvattu alapalkin kolmiolla (Kysy SääÄlyltä- ja karttapainikkeen välissä). Kolmiossa on varoitusten ja huomioiden määrä, ja sen väri on vakavimman virallisen varoituksen väri (keltainen, oranssi, punainen); pelkät SääÄlyn omat huomiot näkyvät katkoviivalla ja vanha varoitustieto harmaana. Napautus avaa paneelin, jossa ovat kaikki varoitukset ja huomiot yksityiskohtineen. Etusivun tuntirata ei enää kutistu varoitusten mukaan.
+- **Etukamera ei peitä Tänään-painiketta.** Koko näytön tilassa Android ei kerro kameran kohtaa, joten yläpalkille varataan nyt vähintään 32 px; jos puhelin ilmoittaa palkkien näkyessä suuremman yläreunan, sitä käytetään.
+
 ## 1.5.2 – Näkymä pysyy paikallaan, kun puhelimen palkit käyvät näkyvissä
 
 - Kun koko näytön tilassa vetää näytön reunasta, puhelimen palkit tulevat hetkeksi näkyviin. Aiemmin koko näkymä aseteltiin silloin uudelleen: tuntirata pieneni ja "Kysy SääÄlyltä" -palkki hyppäsi ylös ja takaisin. Nyt sovellus pitää täyden korkeuden ja palkittoman tilan reunavaraukset, joten mikään ei liiku; palkit näkyvät läpinäkyvinä sisällön päällä ja häviävät taas.

@@ -5666,3 +5666,94 @@ body.light .fav-cur {
     overflow: hidden;
   }
 }
+
+/* ---------- Varoituskolmio alapalkissa karttapainikkeen vieressä (avaa Varoitukset ja huomiot -paneelin) ---------- */
+
+.warn-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 60px;
+  min-height: 60px;
+  padding: 0;
+  border: 1.5px solid var(--edge);
+  border-radius: 30px;
+  background: var(--pill);
+  backdrop-filter: blur(26px) saturate(1.5);
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 24px 50px -14px var(--pill-sh);
+  color: var(--frost);
+  cursor: pointer;
+}
+
+body.light .warn-btn {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.75), 0 24px 50px -14px rgba(130, 100, 200, 0.28);
+}
+
+.warn-btn[hidden] {
+  display: none;
+}
+
+.warn-btn svg {
+  width: 30px;
+  height: 30px;
+  overflow: visible;
+}
+
+.warn-btn .wb-tri {
+  fill: var(--wb, #f2c230);
+  stroke: rgba(40, 20, 60, 0.55);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.warn-btn .wb-mark {
+  fill: none;
+  stroke: #2a1840;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.warn-btn.sev-yellow { --wb: #f2c230; }
+.warn-btn.sev-orange { --wb: #f08a24; }
+.warn-btn.sev-red { --wb: #e5484d; }
+.warn-btn.sev-red .wb-mark { stroke: #fff; }
+
+/* Pelkät omat huomiot: katkoviivainen kolmio; vanha varoitustieto: harmaa */
+.warn-btn.own .wb-tri {
+  fill: none;
+  stroke: var(--frost);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 2.2;
+}
+
+.warn-btn.own .wb-mark { stroke: var(--frost); }
+.warn-btn.stale .wb-tri { fill: rgba(160, 160, 180, 0.6); }
+
+.warn-btn .wb-n {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #2a1840;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--wb, #f2c230);
+}
+
+.warn-btn.own .wb-n,
+.warn-btn.stale .wb-n {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7);
+}
+
+#warnList .alert-list {
+  margin: 4px 0 8px;
+}
