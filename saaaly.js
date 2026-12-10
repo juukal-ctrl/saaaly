@@ -6139,19 +6139,56 @@ function pickFlash(names) {
   return best ? best.n : null;
 }
 
-/** Jos malli puuttuu (404), haetaan saatavilla oleva Flash-malli ja yritetään kerran uudelleen. */
-async function withModelHeal(fn, { key, fetchFn }) {
+/** Flash-mallit uusimmasta vanhimpaan (vakaa ennen previewta), ilman exclude-listan malleja. */
+function flashFallbacks(names, exclude = []) {
+  const list = [];
+  for (const n of names) {
+    const m = /^gemini-(\d+(?:\.\d+)?)-flash(?:-(preview|exp)[\w.-]*)?$/.exec(n);
+    if (m && !exclude.includes(n)) list.push({ n, ver: parseFloat(m[1]), preview: !!m[2] });
+  }
+  list.sort((a, b) => b.ver - a.ver || a.preview - b.preview);
+  return list.map((x) => x.n);
+}
+
+/** Ruuhka tai palvelinvirhe: kannattaa kokeilla toista mallia. */
+const isBusy = (e) => e?.status === 429 || e?.status >= 500;
+
+/**
+ * Ajaa fn(model) valitulla mallilla. Jos mallia ei ole (404), vaihdetaan pysyvästi uusimpaan Flashiin.
+ * Jos malli on ruuhkautunut tai Googlen päässä on vika (429/5xx), kokeillaan enintään kahta muuta
+ * Flash-mallia (gemini-flash-latest ensin) vaihtamatta asetusta. Palauttaa { result, model }.
+ */
+async function withFallback(fn, { key, fetchFn = defaultFetch, model = aiSettings.model(), heal404 = true } = {}) {
   try {
-    return await fn(aiSettings.model());
+    return { result: await fn(model), model };
   } catch (e) {
-    if (e.status !== 404) throw e;
-    const names = await listModels({ key, fetchFn });
-    const alt = pickFlash(names);
-    if (!alt || alt === aiSettings.model()) throw e;
-    aiSettings.setModel(alt);
-    return fn(alt);
+    if (e.status === 404) {
+      if (!heal404) throw e;
+      const alt = pickFlash(await listModels({ key, fetchFn }));
+      if (!alt || alt === model) throw e;
+      aiSettings.setModel(alt);
+      return { result: await fn(alt), model: alt };
+    }
+    if (!isBusy(e)) throw e;
+    let names = [];
+    try {
+      names = await listModels({ key, fetchFn });
+    } catch {
+      /* lista ei ole välttämätön */
+    }
+    const alts = [...new Set([DEFAULT_MODEL, ...flashFallbacks(names, [model])])].filter((m) => m !== model).slice(0, 2);
+    for (const alt of alts) {
+      try {
+        return { result: await fn(alt), model: alt, failed: { model, error: e } };
+      } catch (e2) {
+        if (!isBusy(e2) && e2.status !== 404) throw e2;
+      }
+    }
+    throw e;
   }
 }
+
+const withModelHeal = async (fn, opts) => (await withFallback(fn, opts)).result;
 
 // ---------- Konteksti ----------
 
@@ -6377,7 +6414,7 @@ async function chat({ fc, place, nowMs, history, results = null, air = null, war
     { key, fetchFn },
   );
 }
-return { GEMINI_BASE, DEFAULT_MODEL, AiError, AI_MODES, aiSettings, effectiveMode, shortReason, friendlyError, generate, textOf, listModels, pickFlash, compactForecast, placeLabel, systemPrompt, TOOLS, explain, chat };
+return { GEMINI_BASE, DEFAULT_MODEL, AiError, AI_MODES, aiSettings, effectiveMode, shortReason, friendlyError, generate, textOf, listModels, pickFlash, flashFallbacks, isBusy, withFallback, compactForecast, placeLabel, systemPrompt, TOOLS, explain, chat };
 })();
 
 // ---- gazetteer.js ----
@@ -14209,7 +14246,7 @@ const { createBackdrop } = __m['backdrop'];
 const { logoPalette, logoSvg, logoDataUrl } = __m['logo'];
 const { nextViewport, MIN_TOP_PX } = __m['viewport'];
 const { RANGES: MG_RANGES } = __m['meteogram'];
-const { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } = __m['ai'];
+const { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } = __m['ai'];
 const { answerQuestion } = __m['answer'];
 const { verdict } = __m['advice'];
 const { fetchNowcast, summarizeNowcast, nowcastUrl } = __m['nowcast'];
@@ -14226,8 +14263,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.7.0';
-const BUILD = '3da262f2fb'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.7.1';
+const BUILD = '89dd2062a8'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -15838,12 +15875,20 @@ async function testAi() {
   aiNote('Testataan…');
   const t0 = performance.now();
   try {
-    const res = await generate({ key, model, contents: [{ role: 'user', parts: [{ text: 'Vastaa yhdellä sanalla: toimii' }] }], temperature: 0, fetchFn });
-    aiNote(`Yhteys toimii. ${model} vastasi ${Math.round(performance.now() - t0)} ms (“${textOf(res).slice(0, 40)}”).`, 'ok');
+    const run = async (m) => textOf(await generate({ key, model: m, contents: [{ role: 'user', parts: [{ text: 'Vastaa yhdellä sanalla: toimii' }] }], temperature: 0, fetchFn }));
+    const { result, model: used, failed } = await withFallback(run, { key, fetchFn, model, heal404: false }); // testi kertoo puuttuvasta mallista eikä vaihda sitä
+    const ms = Math.round(performance.now() - t0);
+    if (failed) {
+      aiNote(`${model} ei nyt vastaa (${failed.error.status}: ${shortDetails(failed.error)}). Varamalli ${used} vastasi ${ms} ms, joten chat toimii varamallilla, kunnes ${model} taas vastaa.`, 'warn');
+    } else {
+      aiNote(`Yhteys toimii. ${used} vastasi ${ms} ms (“${result.slice(0, 40)}”).`, 'ok');
+    }
   } catch (e) {
-    aiNote(e.message + (e.status === 404 ? ' Paina "Hae mallit".' : ''), 'bad');
+    aiNote(e.message + (e.details ? ` (${e.status}: ${shortDetails(e)})` : '') + (e.status === 404 ? ' Paina "Hae mallit".' : ''), 'bad');
   }
 }
+
+const shortDetails = (e) => String(e?.details || e?.message || '').replace(/\s+/g, ' ').slice(0, 120);
 
 async function findModels() {
   const key = aiSettings.key();

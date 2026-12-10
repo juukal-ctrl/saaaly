@@ -1,5 +1,10 @@
 # Muutosloki
 
+## 1.7.1 – Gemini vaihtaa varamalliin, kun malli on ruuhkautunut
+
+- **Gemini ei jää jumiin ruuhkautuneeseen malliin.** Uusimmat Gemini-mallit (esim. gemini-3.8-flash) vastaavat ajoittain Googlen päässä palvelinvirheellä tai ilmoituksella, että malli on ylikuormittunut. Aiemmin chat ja selitykset putosivat silloin sovelluksen omaan laskentaan. Nyt sovellus kokeilee automaattisesti enintään kahta muuta Flash-mallia (ensin gemini-flash-latest) vaihtamatta asetusta, joten valittu malli on taas käytössä heti, kun se vastaa.
+- "Testaa yhteys" kertoo nyt virheen tarkemman syyn (tilakoodi ja Googlen viesti) ja ilmoittaa, jos vastaus tuli varamallilta.
+
 ## 1.7.0 – Kuutio leijuu säätaivaalla
 
 - **Tavallinen näyttötila takaisin.** Koko näytön tilassa Android vaihtoi ikkunan kokoa aina, kun palkit vedettiin esiin, ja välillä yläreunaan jäi musta kaistale. Sovellus avautuu taas tavallisessa tilassa: puhelimen ylä- ja alapalkki näkyvät, eikä näkymä hypi. Muutos tulee voimaan, kun Chrome päivittää asennetun sovelluksen (yleensä muutaman päivän sisällä), tai heti, kun sovelluksen poistaa aloitusnäytöltä ja lisää uudelleen.

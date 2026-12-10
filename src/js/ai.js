@@ -138,19 +138,56 @@ export function pickFlash(names) {
   return best ? best.n : null;
 }
 
-/** Jos malli puuttuu (404), haetaan saatavilla oleva Flash-malli ja yritetään kerran uudelleen. */
-async function withModelHeal(fn, { key, fetchFn }) {
+/** Flash-mallit uusimmasta vanhimpaan (vakaa ennen previewta), ilman exclude-listan malleja. */
+export function flashFallbacks(names, exclude = []) {
+  const list = [];
+  for (const n of names) {
+    const m = /^gemini-(\d+(?:\.\d+)?)-flash(?:-(preview|exp)[\w.-]*)?$/.exec(n);
+    if (m && !exclude.includes(n)) list.push({ n, ver: parseFloat(m[1]), preview: !!m[2] });
+  }
+  list.sort((a, b) => b.ver - a.ver || a.preview - b.preview);
+  return list.map((x) => x.n);
+}
+
+/** Ruuhka tai palvelinvirhe: kannattaa kokeilla toista mallia. */
+export const isBusy = (e) => e?.status === 429 || e?.status >= 500;
+
+/**
+ * Ajaa fn(model) valitulla mallilla. Jos mallia ei ole (404), vaihdetaan pysyvästi uusimpaan Flashiin.
+ * Jos malli on ruuhkautunut tai Googlen päässä on vika (429/5xx), kokeillaan enintään kahta muuta
+ * Flash-mallia (gemini-flash-latest ensin) vaihtamatta asetusta. Palauttaa { result, model }.
+ */
+export async function withFallback(fn, { key, fetchFn = defaultFetch, model = aiSettings.model(), heal404 = true } = {}) {
   try {
-    return await fn(aiSettings.model());
+    return { result: await fn(model), model };
   } catch (e) {
-    if (e.status !== 404) throw e;
-    const names = await listModels({ key, fetchFn });
-    const alt = pickFlash(names);
-    if (!alt || alt === aiSettings.model()) throw e;
-    aiSettings.setModel(alt);
-    return fn(alt);
+    if (e.status === 404) {
+      if (!heal404) throw e;
+      const alt = pickFlash(await listModels({ key, fetchFn }));
+      if (!alt || alt === model) throw e;
+      aiSettings.setModel(alt);
+      return { result: await fn(alt), model: alt };
+    }
+    if (!isBusy(e)) throw e;
+    let names = [];
+    try {
+      names = await listModels({ key, fetchFn });
+    } catch {
+      /* lista ei ole välttämätön */
+    }
+    const alts = [...new Set([DEFAULT_MODEL, ...flashFallbacks(names, [model])])].filter((m) => m !== model).slice(0, 2);
+    for (const alt of alts) {
+      try {
+        return { result: await fn(alt), model: alt, failed: { model, error: e } };
+      } catch (e2) {
+        if (!isBusy(e2) && e2.status !== 404) throw e2;
+      }
+    }
+    throw e;
   }
 }
+
+const withModelHeal = async (fn, opts) => (await withFallback(fn, opts)).result;
 
 // ---------- Konteksti ----------
 

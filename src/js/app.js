@@ -12,7 +12,7 @@ import { createBackdrop } from './backdrop.js';
 import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
 import { nextViewport, MIN_TOP_PX } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
-import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, compactForecast, placeLabel } from './ai.js';
+import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
 import { verdict } from './advice.js';
 import { fetchNowcast, summarizeNowcast, nowcastUrl } from './nowcast.js';
@@ -29,7 +29,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -1641,12 +1641,20 @@ async function testAi() {
   aiNote('Testataan…');
   const t0 = performance.now();
   try {
-    const res = await generate({ key, model, contents: [{ role: 'user', parts: [{ text: 'Vastaa yhdellä sanalla: toimii' }] }], temperature: 0, fetchFn });
-    aiNote(`Yhteys toimii. ${model} vastasi ${Math.round(performance.now() - t0)} ms (“${textOf(res).slice(0, 40)}”).`, 'ok');
+    const run = async (m) => textOf(await generate({ key, model: m, contents: [{ role: 'user', parts: [{ text: 'Vastaa yhdellä sanalla: toimii' }] }], temperature: 0, fetchFn }));
+    const { result, model: used, failed } = await withFallback(run, { key, fetchFn, model, heal404: false }); // testi kertoo puuttuvasta mallista eikä vaihda sitä
+    const ms = Math.round(performance.now() - t0);
+    if (failed) {
+      aiNote(`${model} ei nyt vastaa (${failed.error.status}: ${shortDetails(failed.error)}). Varamalli ${used} vastasi ${ms} ms, joten chat toimii varamallilla, kunnes ${model} taas vastaa.`, 'warn');
+    } else {
+      aiNote(`Yhteys toimii. ${used} vastasi ${ms} ms (“${result.slice(0, 40)}”).`, 'ok');
+    }
   } catch (e) {
-    aiNote(e.message + (e.status === 404 ? ' Paina "Hae mallit".' : ''), 'bad');
+    aiNote(e.message + (e.details ? ` (${e.status}: ${shortDetails(e)})` : '') + (e.status === 404 ? ' Paina "Hae mallit".' : ''), 'bad');
   }
 }
+
+const shortDetails = (e) => String(e?.details || e?.message || '').replace(/\s+/g, ' ').slice(0, 120);
 
 async function findModels() {
   const key = aiSettings.key();

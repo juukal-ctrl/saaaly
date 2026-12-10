@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generate, textOf, listModels, pickFlash, compactForecast, systemPrompt, explain, chat, aiSettings, AiError, DEFAULT_MODEL, friendlyError } from '../js/ai.js';
+import { generate, textOf, listModels, pickFlash, compactForecast, systemPrompt, explain, chat, aiSettings, AiError, DEFAULT_MODEL, friendlyError, flashFallbacks, withFallback } from '../js/ai.js';
 import { blendForecast } from '../js/blend.js';
 import { MODELS } from '../js/models.js';
 import { parseModelResponse } from '../js/weather.js';
@@ -193,4 +193,37 @@ test('chat: historia välittyy ja assistentin rooli on "model"', async () => {
   await chat({ fc, place, nowMs: NOW, history: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }], fetchFn });
   assert.deepEqual(body.contents.map((c) => c.role), ['user', 'model', 'user']);
   assert.ok(!body.tools, 'ilman runTool-funktiota ei työkaluja');
+});
+
+test('flashFallbacks: Flash-mallit uusimmasta vanhimpaan, vakaa ennen previewta, valittu pois', () => {
+  assert.deepEqual(flashFallbacks(['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-preview-09', 'gemini-3.5-flash', 'gemini-2.5-pro', 'gemini-3.8-flash-lite'], ['gemini-3.8-flash']), ['gemini-3.5-flash', 'gemini-3.5-flash-preview-09', 'gemini-2.5-flash']);
+});
+
+test('ruuhkautunut malli (503) vaihtuu varamalliin muuttamatta asetusta', async () => {
+  aiSettings.setKey('k');
+  aiSettings.setModel('gemini-3.8-flash');
+  const asked = [];
+  const fetchFn = async (url) => {
+    if (url.includes('/models?')) return json({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] }] });
+    const m = decodeURIComponent(url.match(/models\/([^:]+):/)[1]);
+    asked.push(m);
+    if (m === 'gemini-3.8-flash') return json({ error: { message: 'The model is overloaded. Please try again later.' } }, 503);
+    if (m === DEFAULT_MODEL) return json({ error: { message: 'busy' } }, 429);
+    return json(reply('Selkeää.'));
+  };
+  const text = await explain({ fc, place, nowMs: NOW, selection: { type: 'now' }, fetchFn });
+  assert.equal(text, 'Selkeää.');
+  assert.deepEqual(asked, ['gemini-3.8-flash', DEFAULT_MODEL, 'gemini-3.5-flash']);
+  assert.equal(aiSettings.model(), 'gemini-3.8-flash');
+});
+
+test('withFallback: kertoo epäonnistuneen mallin, ja jos kaikki ruuhkautuvat, alkuperäinen virhe säilyy', async () => {
+  const busy = new AiError('Gemini on tilapäisesti poissa käytöstä.', { status: 503, details: 'overloaded' });
+  const fetchFn = async () => json({ models: [] });
+  const ok = await withFallback(async (m) => { if (m === 'x') throw busy; return m; }, { key: 'k', fetchFn, model: 'x' });
+  assert.equal(ok.model, DEFAULT_MODEL);
+  assert.equal(ok.failed.error.status, 503);
+  await assert.rejects(withFallback(async () => { throw busy; }, { key: 'k', fetchFn, model: 'x' }), (e) => e === busy);
+  const bad = new AiError('avain', { status: 403 });
+  await assert.rejects(withFallback(async () => { throw bad; }, { key: 'k', fetchFn, model: 'x' }), (e) => e === bad);
 });
