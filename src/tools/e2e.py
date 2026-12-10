@@ -324,6 +324,48 @@ with sync_playwright() as pw:
         page.wait_for_function(f"() => {CUBE_REST} && window.__saaaly.state.page === 0", timeout=3000)
     check('sivukuutio: vaakaveto kääntää ja jatkaa ympäri, lyhyt veto palaa, veto ei ole napautus, takaisin palaa kotiin', t_cube)
 
+    FACE_RECTS = "() => [...document.querySelectorAll('.face')].filter((f) => getComputedStyle(f).visibility === 'visible').map((f) => { const r = f.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })"
+    BACKDROP = "() => { const c = document.getElementById('backdrop'); const b = window.__saaaly.backdrop; const cs = getComputedStyle(c); return { vis: cs.visibility, op: +cs.opacity, frames: b.frames(), running: b.running(), hidden: c.getAttribute('aria-hidden') }; }"
+
+    def t_cube_space():
+        goto_page(page, 0)
+        W, H = page.evaluate("[innerWidth, innerHeight]")
+        rest0 = page.evaluate(BACKDROP)
+        assert rest0['hidden'] == 'true', 'taustataivas ei ole aria-hidden'
+        assert rest0['vis'] == 'hidden' and not rest0['running'], f'taustataivas näkyy tai piirtää levossa: {rest0}'
+        x0, y = 380, 520
+        page.mouse.move(x0, y)
+        page.mouse.down()
+        worst = 1e9
+        for k in range(1, 21):
+            x = x0 - 340 * k / 20
+            page.mouse.move(x, y)
+            page.wait_for_timeout(16)
+            rects = page.evaluate(FACE_RECTS)
+            p = (x0 - x) / W
+            for r in rects:
+                m = min(r[0], r[1], W - r[2], H - r[3])
+                assert m >= -0.5, f'kuutio ylittää näkymän reunan {m:.1f} px (veto {p:.2f}): {rects}'
+                if 0.15 <= p <= 0.8:
+                    worst = min(worst, m)
+        assert worst >= 7.5, f'kuution reunavara kesken käännön vain {worst:.1f} px'
+        page.wait_for_timeout(250)
+        a = page.evaluate(BACKDROP)
+        assert a['vis'] == 'visible' and a['op'] > 0.9 and a['running'], f'taustataivas ei näy käännön aikana: {a}'
+        page.wait_for_timeout(300)
+        b = page.evaluate(BACKDROP)
+        assert b['frames'] > a['frames'], 'taustataivas ei animoidu käännön aikana'
+        page.mouse.up()
+        page.wait_for_function(f"() => {CUBE_REST}", timeout=3000)
+        c = page.evaluate(BACKDROP)
+        assert c['vis'] == 'hidden' and not c['running'], f'taustataivas jäi näkyviin levossa: {c}'
+        page.wait_for_timeout(400)
+        assert page.evaluate(BACKDROP)['frames'] == c['frames'], 'taustataivas piirtää levossa'
+        # Levossa kylki on taas koko näytön kokoinen (ei pienennystä eikä 3D-muunnosta)
+        assert page.evaluate("document.querySelector('.cube').style.transform") == ''
+        goto_page(page, 0)
+    check('sivukuutio leijuu: kääntyvä kuutio pysyy näkymän sisällä, taustataivas näkyy vain käännön aikana', t_cube_space)
+
     MAP_DEBUG = "window.__saaaly.map.debug()"
     SET_RANGE = "(v) => { const r = document.querySelector('.mv-range'); r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true })); }"
     RADAR_READY = "() => { const d = window.__saaaly.map && window.__saaaly.map.debug(); return d && d.base && d.obs > 0 && d.obsOk === d.obs && d.ncState === 'done' && d.m15 > 0; }"

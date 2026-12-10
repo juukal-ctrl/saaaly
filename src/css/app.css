@@ -3254,6 +3254,25 @@ body.cube-3d {
   background: var(--cube-void);
 }
 
+/* Syvä säätaivas kuution takana (js/backdrop.js): näkyy vain käännön aikana, levossa piilossa eikä piirry.
+   Ennen #sky-kangasta samalla tasolla, joten levossa palaava sivutaivas peittää sen heti. */
+.backdrop {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 0;
+  width: 100%;
+  height: var(--app-h, 100%);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.backdrop.on {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.14s ease-out;
+}
+
 .pages img {
   -webkit-user-drag: none;
 }

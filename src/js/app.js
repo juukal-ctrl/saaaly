@@ -8,6 +8,7 @@ import { blendForecast, nowPosition, snapshot } from './blend.js';
 import { searchPlaces, reverseGeocode, getPosition, placeKey, haversineKm, FI_CITIES } from './geo.js';
 import { sunPosition, moonInfo } from './sun.js';
 import { createSky, skyColors, isLightSky } from './sky.js';
+import { createBackdrop } from './backdrop.js';
 import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
 import { nextViewport, MIN_TOP_PX } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
@@ -733,10 +734,18 @@ function setBanner(b) {
 // ---------- Taivas ----------
 
 let sky = null;
+let backdrop = null; // syvä säätaivas kääntyvän kuution takana (js/backdrop.js)
 
 function initSky() {
   sky = createSky(el.sky, { reduceMotion, animate: store.bool('anim', true) });
   sky.start();
+  const bd = $('#backdrop');
+  if (bd && !reduceMotion) {
+    backdrop = createBackdrop(bd, { reduceMotion, animate: store.bool('anim', true), outline: () => cube?.outline() ?? null });
+    // Pilvitekstuurit lasketaan joutoaikana, ettei ensimmäinen kääntö nytkähdä.
+    const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+    idle(() => backdrop?.prepare(), { timeout: 4000 });
+  }
 }
 
 function setThemeColor(alt) {
@@ -751,7 +760,9 @@ function skyIdle() {
   const p = state.place;
   const sun = sunPosition(nowMs(), p.lat, p.lon);
   const moon = moonInfo(nowMs(), p.lat, p.lon);
-  sky.set({ alt: sun.altitudeDeg, bearing: sun.bearingDeg, cloud: 0.4, precip: 0, snow: 0, wind: 3, windDir: 225, thunder: 0, fog: 0, moonPhase: moon.phase, moonAlt: moon.altitudeDeg, moonHA: moon.hourAngle }, { snap: true });
+  const st = { alt: sun.altitudeDeg, bearing: sun.bearingDeg, cloud: 0.4, precip: 0, snow: 0, wind: 3, windDir: 225, thunder: 0, fog: 0, moonPhase: moon.phase, moonAlt: moon.altitudeDeg, moonHA: moon.hourAngle };
+  sky.set(st, { snap: true });
+  backdrop?.set(st);
   setThemeColor(sun.altitudeDeg);
 }
 
@@ -783,6 +794,7 @@ function updateSky(snap = false) {
   if (!state.fc) return;
   const st = skyStateFor();
   sky.set(st, { snap: snap || reduceMotion });
+  backdrop?.set(st);
   setThemeColor(st.alt);
   updateLogo(st.alt, st.bearing);
 }
@@ -2063,6 +2075,7 @@ function bindEvents() {
       const on = ev.target.value !== 'off';
       store.set('anim', on);
       sky?.setAnimated(on);
+      backdrop?.setAnimated(on);
     }
     if (ev.target.id === 'refresh') {
       const v = Number(ev.target.value);
@@ -2118,9 +2131,18 @@ function bindEvents() {
     cube = createCube(el.pages, {
       onSettle: onPageChange,
       onTurn: markDot,
-      onEnter: chrome.enter,
-      onFrame: chrome.frame,
-      onRest: chrome.rest,
+      onEnter: (p) => {
+        chrome.enter();
+        backdrop?.show(p);
+      },
+      onFrame: (shown, p) => {
+        chrome.frame(shown);
+        backdrop?.view(p);
+      },
+      onRest: () => {
+        chrome.rest();
+        backdrop?.hide();
+      },
       reduceMotion,
       // Näiden vaakaveto kuuluu niille itselleen: päivän tuntinauha ja sääkaavion tarkastelu.
       ignore: '.dstrip, #mgWrap, input, textarea, select',
@@ -2255,5 +2277,5 @@ async function boot() {
   setTimeout(checkForUpdate, 4000, { force: true });
 }
 
-globalThis.__saaaly = { state, get favWx() { return favWx; }, VERSION, BUILD, load, select, checkForUpdate, explainFetchError, goPage, openMap, get cube() { return cube; }, get map() { return mapView; } };
+globalThis.__saaaly = { state, get favWx() { return favWx; }, VERSION, BUILD, load, select, checkForUpdate, explainFetchError, goPage, openMap, get cube() { return cube; }, get backdrop() { return backdrop; }, get map() { return mapView; } };
 boot();

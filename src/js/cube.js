@@ -20,6 +20,91 @@ export function shortestStep(a, b, n = FACES) {
   return d;
 }
 
+// Kääntyvä kuutio leijuu sovelluksen alueella: kääntöä varten kuutio pienennetään niin, että jokaisen näkyvän kyljen
+// perspektiivikuva pysyy näytön sisällä (puhelimen palkkien välissä) ja sen ympärillä näkyy taivas (js/backdrop.js).
+
+/** Perspektiivin etäisyys kuution leveyksinä (sama kuin app.css: .pages perspective). */
+export const PERSP = 2.4;
+const FIT_MARGIN = 8; // px vähintään näytön reunasta kesken käännön
+const FIT_RAMP = 0.12; // marginaali ja reunavaraukset kasvavat täyteen tämän kääntöosuuden aikana (levossa kylki on koko näyttö)
+const FIT_DEPTH = 0.2; // kuution pienennys keskellä kääntöä (1 → 0,8), vaikka se mahtuisi isompanakin: ympärille jää tilaa
+
+const smooth01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+/**
+ * Kyljen i kulmat näytöllä (px, origo kuution keskellä, y alas), kun kuution asento on p ja kuutio on w × h.
+ * Sama muunnos kuin CSS:ssä: kylki rotateY(i·90°) translateZ(w/2), kuutio translateZ(−w/2) rotateY(−p·90°), perspektiivi persp.
+ */
+export function faceCorners(i, p, w, h, persp = PERSP * w) {
+  const a = ((i - p) * Math.PI) / 2;
+  const c = Math.cos(a);
+  const sn = Math.sin(a);
+  const out = [];
+  for (const [x, y] of [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]) {
+    const z = -x * sn + (w / 2) * c - w / 2;
+    const k = persp / (persp - z);
+    out.push([(x * c + (w / 2) * sn) * k, y * k]);
+  }
+  return out;
+}
+
+/**
+ * Kääntyvän kuution pienennys s ja pystysiirto ty (px) asennossa p: kuution kuva (näkyvät kyljet) pysyy alueella
+ * [m, w − m] × [top + m, h − bottom − m], kun m = 8 px. top ja bottom: järjestelmäpalkkien varaukset, jos Chrome piirtää
+ * reunasta reunaan. Levossa (p kokonaisluku) s = 1 ja ty = 0, ja arvot muuttuvat jatkuvasti asennon mukana, joten
+ * sormen veto ja asettuminen eivät nytkähdä. Pienennys tehdään perspektiivikuvalle (scale ennen perspektiiviä).
+ */
+export function cubeFit(p, { w, h, top = 0, bottom = 0, margin = FIT_MARGIN, depth = FIT_DEPTH, persp = PERSP * w } = {}) {
+  const f = mod(p, 1);
+  const d = Math.min(f, 1 - f);
+  if (!(w > 0 && h > 0) || d < 1e-6) return { s: 1, ty: 0 };
+  const r = smooth01(d / FIT_RAMP);
+  const m = margin * r;
+  const lo = -h / 2 + (top * r) + m;
+  const hi = h / 2 - (bottom * r) - m;
+  const i0 = Math.floor(p);
+  let ex = 0;
+  let y0 = 0;
+  let y1 = 0;
+  for (const i of [i0, i0 + 1]) {
+    for (const [x, y] of faceCorners(i, p, w, h, persp)) {
+      ex = Math.max(ex, Math.abs(x));
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+  }
+  const s = Math.min(1, 1 - depth * Math.sin(Math.PI * f), (w / 2 - m) / ex, (hi - lo) / (y1 - y0));
+  // Kuva on pystysuunnassa symmetrinen, joten keskitys varausten väliin: siirto (top − bottom) / 2.
+  return { s, ty: (hi + lo) / 2 - (s * (y1 + y0)) / 2 };
+}
+
+/**
+ * Kääntyvän kuution ääriviiva näytöllä (px, kuution alueen vasemmasta yläkulmasta): näkyvien kylkien kulmien kupera kuori
+ * pienennyksen ja siirron jälkeen. Taustataivas piirretään vain tämän ulkopuolelle.
+ */
+export function cubeOutline(p, { w, h, top = 0, bottom = 0 } = {}) {
+  const { s, ty } = cubeFit(p, { w, h, top, bottom });
+  const pts = [];
+  const i0 = Math.floor(p);
+  for (const i of [i0, i0 + 1]) {
+    if (Math.abs(relPos(i, p)) >= 0.999) continue;
+    for (const [x, y] of faceCorners(i, p, w, h)) pts.push([w / 2 + s * x, h / 2 + ty + s * y]);
+  }
+  // Kupera kuori (monotone chain)
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list) => {
+    const out = [];
+    for (const q of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], q) <= 0) out.pop();
+      out.push(q);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(pts), ...half([...pts].reverse())];
+}
+
 const FLICK = 0.0005; // sivua millisekunnissa (412 px:n ruudulla noin 0,2 px/ms)
 const NUDGE = 0.33; // hidas veto riittää, kun kuutio on kääntynyt kolmanneksen
 
@@ -61,15 +146,37 @@ export function createCube(root, { onSettle = () => {}, onStart = () => {}, onTu
   let drag = null;
   let suppressClick = false;
   let near = 0; // lähin kylki käännön aikana (pisteet seuraavat sitä)
+  let height = 0;
+  let insets = { top: 0, bottom: 0 };
+  let originY = NaN;
   const vis = faces.map(() => null);
+
+  // Järjestelmäpalkkien varaukset (reunasta reunaan piirrettäessä): kuutio ei käänny niiden alle.
+  const probe = document.createElement('div');
+  probe.setAttribute('aria-hidden', 'true');
+  probe.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:var(--sat, env(safe-area-inset-top));padding-bottom:var(--sab, env(safe-area-inset-bottom))';
+  root.append(probe);
 
   function layout() {
     half = (root.clientWidth || innerWidth) / 2;
+    height = root.clientHeight || innerHeight;
+    try {
+      const cs = getComputedStyle(probe);
+      insets = { top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 };
+    } catch {
+      insets = { top: 0, bottom: 0 };
+    }
     root.style.setProperty('--cube-w', `${half * 2}px`);
     if (!root.classList.contains('cube-rest')) {
       faces.forEach((f, i) => (f.style.transform = `rotateY(${i * 90}deg) translateZ(${half}px)`));
       render();
     }
+  }
+
+  let box = { left: 0, top: 0 };
+  function measureBox() {
+    const r = root.getBoundingClientRect();
+    box = { left: r.left, top: r.top };
   }
 
   function setVis(i, on) {
@@ -79,7 +186,11 @@ export function createCube(root, { onSettle = () => {}, onStart = () => {}, onTu
   }
 
   function render() {
-    cube.style.transform = `translateZ(${-half}px) rotateY(${(-p * 90).toFixed(3)}deg)`;
+    const { s, ty } = cubeFit(p, { w: half * 2, h: height, top: insets.top, bottom: insets.bottom });
+    // Pystysiirto tehdään myös perspektiivin keskipisteelle, jolloin se on kuvassa pelkkä siirto.
+    const oy = Math.round(ty * 10) / 10;
+    if (oy !== originY) root.style.perspectiveOrigin = `50% calc(50% + ${(originY = oy)}px)`;
+    cube.style.transform = `translateY(${oy}px) scale(${s.toFixed(4)}) translateZ(${-half}px) rotateY(${(-p * 90).toFixed(3)}deg)`;
     const shown = [];
     faces.forEach((f, i) => {
       const r = Math.abs(relPos(i, p, n));
@@ -87,15 +198,16 @@ export function createCube(root, { onSettle = () => {}, onStart = () => {}, onTu
       if (r < 0.999) shown.push(i);
       f.style.setProperty('--turn', Math.min(1, r).toFixed(3));
     });
-    onFrame(shown);
+    onFrame(shown, p);
     const k = mod(Math.round(p), n);
     if (k !== near) onTurn((near = k));
   }
 
   function enter3d() {
     if (!root.classList.contains('cube-rest')) return;
-    onEnter();
+    onEnter(p);
     root.classList.remove('cube-rest');
+    measureBox();
     faces.forEach((f, i) => (f.style.transform = `rotateY(${i * 90}deg) translateZ(${half}px)`));
     render();
   }
@@ -104,6 +216,8 @@ export function createCube(root, { onSettle = () => {}, onStart = () => {}, onTu
     if (!root.classList.contains('cube-rest')) onRest();
     root.classList.add('cube-rest');
     cube.style.transform = '';
+    root.style.perspectiveOrigin = '';
+    originY = NaN;
     faces.forEach((f, i) => {
       const on = i === page;
       f.style.transform = '';
@@ -252,6 +366,11 @@ export function createCube(root, { onSettle = () => {}, onStart = () => {}, onTu
     layout,
     get page() {
       return page;
+    },
+    /** Kääntyvän kuution ääriviiva ikkunan koordinaatteina (levossa null). */
+    outline() {
+      if (root.classList.contains('cube-rest')) return null;
+      return cubeOutline(p, { w: half * 2, h: height, ...insets }).map(([x, y]) => [x + box.left, y + box.top]);
     },
     /** Testeille ja kuvakaappauksille: kuutio asentoon p ilman animaatiota (levossa takaisin kutsulla go). */
     peek(pos) {
