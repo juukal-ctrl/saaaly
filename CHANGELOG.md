@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.7.0 – Kuutio leijuu säätaivaalla
+
+- **Tavallinen näyttötila takaisin.** Koko näytön tilassa Android vaihtoi ikkunan kokoa aina, kun palkit vedettiin esiin, ja välillä yläreunaan jäi musta kaistale. Sovellus avautuu taas tavallisessa tilassa: puhelimen ylä- ja alapalkki näkyvät, eikä näkymä hypi. Muutos tulee voimaan, kun Chrome päivittää asennetun sovelluksen (yleensä muutaman päivän sisällä), tai heti, kun sovelluksen poistaa aloitusnäytöltä ja lisää uudelleen.
+- **Kuutio pysyy palkkien välissä.** Sivuja käännettäessä kuutio pienenee hieman ja pysyy kokonaan näkyvällä alueella, vähintään 8 px irti puhelimen ylä- ja alapalkista, joten kääntyvä kuutio ei enää katoa palkkien alle.
+- **Kuution takana elävä säätaivas.** Kun kuutiota kääntää, sen taakse aukeaa nykyisen sään mukainen liikkuva taivas: päivällä sininen taivas ja aurinko, yöllä tähdet ja kuun vaihe, pilvet ajelehtivat tuulen suuntaan, ja sade, lumi ja ukkosen salamat näkyvät. Kerrokset liikkuvat eri tahtiin kääntämisen mukana (syvyysvaikutelma). Taivas piirretään vain käännön aikana, joten levossa se ei kuluta akkua.
+
 ## 1.6.1 – Näkymä ei muuta kokoaan yläreunasta vedettäessä
 
 - Korjaus: versiossa 1.6.0 kameran varaus kasvoi jokaisen käynnistyksen ensimmäisellä vedolla yläreunasta (puhelin kertoo oikean yläreunan vasta, kun palkit näkyvät), ja koska kotisivun kuutio mitoitetaan jäljelle jäävän korkeuden mukaan, koko näkymä muutti kokoaan. Nyt suurin havaittu yläreuna tallennetaan laitteelle: kasvu tapahtuu vain kerran, ja sen jälkeen asettelu on joka käynnistyksellä sama.

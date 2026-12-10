@@ -7,7 +7,7 @@
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
+  "display": "standalone",
   "orientation": "portrait",
   "background_color": "#efe1f6",
   "theme_color": "#efe1f6",

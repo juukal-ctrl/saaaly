@@ -1,8 +1,8 @@
-# SääÄly – AI Weather (versio 1.6.1)
+# SääÄly – AI Weather (versio 1.7.0)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
-**Osoite:** https://juukal-ctrl.github.io/saaaly/ (Androidin Chromessa: kolmen pisteen valikko → **Lisää aloitusnäytölle**). Aloitusnäytöltä avattuna sovellus käyttää koko näyttöä; puhelimen palkit saa esiin pyyhkäisemällä reunasta.
+**Osoite:** https://juukal-ctrl.github.io/saaaly/ (Androidin Chromessa: kolmen pisteen valikko → **Lisää aloitusnäytölle**).
 
 **Chat vastaa sovelluksen omalla datalla.** Se toimii ilman Gemini-avainta: sovelluksen oma vastausmoottori laskee vastauksen siitä datasta, jonka sovellus on kerännyt säämalleilta (yhdistelmäennuste ja jokaisen mallin omat luvut). Gemini on valinnainen lisä. Jokaisen vastauksen alla lukee, mistä se tuli.
 
@@ -12,7 +12,7 @@ Mitä kussakin versiossa muuttui: `CHANGELOG.md`.
 
 ## Näin sovellus toimii
 
-Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käännetään pyyhkäisemällä sivuttain tai alapalkin pisteistä, ja se jatkaa ympäri: Varmuudesta eteenpäin tulee Koti. Kääntyessä koko näyttö (taivas, yläpalkki ja alapalkki) kääntyy kylkien mukana. Androidin takaisin-ele palaa kotisivulle.
+Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käännetään pyyhkäisemällä sivuttain tai alapalkin pisteistä, ja se jatkaa ympäri: Varmuudesta eteenpäin tulee Koti. Kääntyessä koko näyttö (taivas, yläpalkki ja alapalkki) kääntyy kylkien mukana, kuutio pienenee hieman ja sen takana näkyy nykyisen sään mukainen liikkuva taivas. Androidin takaisin-ele palaa kotisivulle.
 
 | Sivu | Mitä siinä on |
 |---|---|
@@ -148,9 +148,9 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (382 kpl)
+node --test tests/*.test.js            # yksikkötestit (391 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
-python3 tools/e2e.py                   # selaintestit (67 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
+python3 tools/e2e.py                   # selaintestit (68 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
 cd .. && git add -A && git commit && git push
 ```
