@@ -13561,8 +13561,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.6.0';
-const BUILD = '68aa315c9f'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.6.1';
+const BUILD = '2f1f0dbaf7'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -15724,7 +15724,12 @@ function stableViewport() {
   }
   const cs = getComputedStyle(probe);
   const orient = innerWidth > innerHeight ? 'landscape' : 'portrait';
-  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient, minTop: MIN_TOP_PX });
+  // Suurin havaittu yläreuna muistetaan laitteella: muuten jokaisen käynnistyksen ensimmäinen veto yläreunasta kasvattaisi
+  // varausta ja koko näkymä muuttaisi kokoaan. Näin kasvu tapahtuu vain kerran.
+  const satKey = `sat-${orient}`;
+  const known = DEMO ? 0 : store.num(satKey, 0);
+  vp = nextViewport(vp, { h: innerHeight, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0, orient, minTop: Math.max(MIN_TOP_PX, Math.min(known, 80)) });
+  if (!DEMO && vp.sat > known && vp.sat <= 80) store.set(satKey, vp.sat);
   root.setProperty('--app-h', `${vp.h}px`);
   root.setProperty('--sat', `${vp.sat}px`);
   root.setProperty('--sab', `${vp.sab}px`);

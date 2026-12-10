@@ -1517,7 +1517,13 @@ with sync_playwright() as pw:
         page20.wait_for_timeout(300)
         assert pos()[3] == 560, pos()
         page20.set_viewport_size({'width': 412, 'height': 915})
-    check('koko näytön tila: palkkien hetkellinen ilmestyminen ei siirrä mitään, näppäimistöä seurataan', t_fullscreen)
+        # Kameran varaus: vähintään 32 px, ja aiemmin havaittu suurempi yläreuna on käytössä heti käynnistyksessä (ei kasva kesken käytön)
+        assert page20.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sat')") == '32px'
+        page20.evaluate("localStorage.setItem('saaaly.sat-portrait', '44')")
+        page20.reload()
+        ready(page20)
+        assert page20.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sat')") == '44px'
+    check('koko näytön tila: palkkien hetkellinen ilmestyminen ei siirrä mitään, näppäimistöä seurataan, kameran varaus muistetaan', t_fullscreen)
     ctx20.close()
     browser.close()
 

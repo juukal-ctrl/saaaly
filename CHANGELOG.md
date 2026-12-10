@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.6.1 – Näkymä ei muuta kokoaan yläreunasta vedettäessä
+
+- Korjaus: versiossa 1.6.0 kameran varaus kasvoi jokaisen käynnistyksen ensimmäisellä vedolla yläreunasta (puhelin kertoo oikean yläreunan vasta, kun palkit näkyvät), ja koska kotisivun kuutio mitoitetaan jäljelle jäävän korkeuden mukaan, koko näkymä muutti kokoaan. Nyt suurin havaittu yläreuna tallennetaan laitteelle: kasvu tapahtuu vain kerran, ja sen jälkeen asettelu on joka käynnistyksellä sama.
+
 ## 1.6.0 – Varoitukset kolmiossa, etukamera ei peitä yläpalkkia
 
 - **Varoitukset eivät vie etusivulta tilaa.** Varoituskortit on korvattu alapalkin kolmiolla (Kysy SääÄlyltä- ja karttapainikkeen välissä). Kolmiossa on varoitusten ja huomioiden määrä, ja sen väri on vakavimman virallisen varoituksen väri (keltainen, oranssi, punainen); pelkät SääÄlyn omat huomiot näkyvät katkoviivalla ja vanha varoitustieto harmaana. Napautus avaa paneelin, jossa ovat kaikki varoitukset ja huomiot yksityiskohtineen. Etusivun tuntirata ei enää kutistu varoitusten mukaan.
