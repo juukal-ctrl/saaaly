@@ -132,9 +132,9 @@ test('CSP:n sallimat osoitteet ovat täsmälleen ne, joita koodi käyttää (ei 
   for (const h of allowed) assert.ok(used.has(h), `CSP sallii osoitteen ${h}, jota koodi ei käytä (poista se tools/build.mjs:stä)`);
 });
 
-test('sovellus avautuu koko näytön tilassa (puhelimen ylä- ja alapalkki piilossa), ja sisältö väistää kameran loven', () => {
+test('sovellus avautuu tavallisessa tilassa (puhelimen palkit näkyvissä, ei koon vaihtelua), ja sisältö väistää palkit', () => {
   const m = JSON.parse(readFileSync(join(root, 'manifest.webmanifest'), 'utf8'));
-  assert.equal(m.display, 'fullscreen');
+  assert.equal(m.display, 'standalone'); // koko näytön tilassa Android vaihtoi ikkunan kokoa ja näytti mustan kaistaleen (1.6.x)
   const html = readFileSync(join(root, 'index.html'), 'utf8');
   assert.match(html, /viewport-fit=cover/);
   const css = readFileSync(join(root, 'css/app.css'), 'utf8');
