@@ -5883,3 +5883,56 @@ body.light .warn-btn {
 .lr-wk span {
   font-weight: 500;
 }
+
+/* ---------- 1.10: nimetyt sivupisteet, päivien 8–16 luvut nauhan ulkopuolella ---------- */
+.dots {
+  align-self: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--pill);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow: 0 10px 24px -14px var(--pill-sh);
+}
+.dots button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+.dots button i,
+.dots button[aria-current] i {
+  width: 6px;
+  height: 6px;
+}
+.dots button[aria-current] {
+  background: rgba(255, 255, 255, 0.85);
+  color: #241d52;
+}
+.dots button:not([aria-current]) i {
+  display: none;
+}
+.wd-r > em {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wd-r > em.lo { font-weight: 600; color: var(--ink2); }
+.wd-r > em.hi { font-weight: 700; color: var(--frost); }
+.top .place-sub,
+.top .place-name:has(.pin) + .place-sub {
+  padding-left: 0;
+}

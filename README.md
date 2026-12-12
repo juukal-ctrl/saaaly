@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.9.1)
+# SääÄly – AI Weather (versio 1.9.2)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DMI, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja ECMWF:n tekoälymalli AIFS), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi, korjaa lähituntien lämpötilaa lähimmän sääaseman havainnolla ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -12,7 +12,7 @@ Mitä kussakin versiossa muuttui: `CHANGELOG.md`.
 
 ## Näin sovellus toimii
 
-Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käännetään pyyhkäisemällä sivuttain tai alapalkin pisteistä, ja se jatkaa ympäri: Varmuudesta eteenpäin tulee Koti. Kääntyessä koko näyttö (taivas, yläpalkki ja alapalkki) kääntyy kylkien mukana, kuutio pienenee hieman ja sen takana näkyy nykyisen sään mukainen liikkuva taivas. Androidin takaisin-ele palaa kotisivulle.
+Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käännetään pyyhkäisemällä sivuttain tai alapalkin sivunimistä (Koti, Tunnit, Viikko, Varmuus), ja se jatkaa ympäri: Varmuudesta eteenpäin tulee Koti. Kääntyessä koko näyttö (taivas, yläpalkki ja alapalkki) kääntyy kylkien mukana, kuutio pienenee hieman ja sen takana näkyy nykyisen sään mukainen liikkuva taivas. Androidin takaisin-ele palaa kotisivulle.
 
 | Sivu | Mitä siinä on |
 |---|---|

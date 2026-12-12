@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.9.2 – Sivujen nimet näkyvät alapalkissa
+
+- **Alapalkin pisteet vaihtuivat sivujen nimiksi.** Neljän nimettömän pisteen tilalla on pilleri, jossa lukee Koti · Tunnit · Viikko · Varmuus, ja valittu sivu on korostettu. Napautusalue on isompi, ja pillerillä on oma huurrettu tausta, joten se erottuu myös sisällön päältä.
+- Korjaus: päivien 8–16 alin ja ylin lämpötila menivät haalean vaihteluvälinauhan päälle. Nyt luvut ovat nauhan ulkopuolella.
+- Yläpalkin paikkapilleriin mahtuu maakunnan nimi kokonaan: suomalaisista paikoista jätetään ", Suomi" pois (paikkapaneelissa se näkyy edelleen).
+
 ## 1.9.1 – Sääaseman havainto toimii taas
 
 - Korjaus: lähimmän sääaseman havainto ei löytynyt, koska Ilmatieteen laitoksen koordinaattihaku palauttaa nykyään tyhjän vastauksen. Siksi Varmuus-sivun havaintokortti ei näkynyt eikä versiossa 1.9.0 tullut havaintokorjaus toiminut. Nyt asemat haetaan noin 35 km:n alueelta ja niistä valitaan lähin, jolla on tuore mittaus. Tarkistettu oikealla datalla: Turku (Artukainen 5 km), Helsinki (Kaisaniemi), Rovaniemi, Kuusamo ja Utsjoki (Kevo 17 km).
