@@ -9432,16 +9432,21 @@ const OBS_BASE = 'https://opendata.fmi.fi/wfs';
 const MAX_TEXT = 2_000_000;
 const MAX_KM = 35; // tätä kauempana oleva asema ei kuvaa paikan säätä
 
-/** Hakuosoite: viimeisen tunnin lämpötila kymmenen minuutin välein lähimmältä asemalta. */
+/**
+ * Hakuosoite: viimeisen tunnin lämpötila kymmenen minuutin välein kaikilta asemilta noin 35 km:n säteellä (suorakulmio).
+ * FMI:n koordinaattihaku (latlon + maxlocations) palauttaa nykyään tyhjän vastauksen, joten lähin asema valitaan itse.
+ */
 function obsUrl(lat, lon, nowMs = Date.now()) {
   const start = new Date(nowMs - 70 * 60000).toISOString().slice(0, 16) + ':00Z';
+  const dLat = MAX_KM / 111;
+  const dLon = MAX_KM / (111 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const r = (x) => Number(x).toFixed(2); // noin 1 km:n tarkkuus kuten muissa lähteissä
   const q = new URLSearchParams({
     service: 'WFS',
     version: '2.0.0',
     request: 'getFeature',
     storedquery_id: 'fmi::observations::weather::timevaluepair',
-    latlon: `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`, // noin 1 km:n tarkkuus kuten muissa lähteissä; lähin asema löytyy silti
-    maxlocations: '1',
+    bbox: [r(lon - dLon), r(lat - dLat), r(lon + dLon), r(lat + dLat)].join(','),
     parameters: 't2m',
     timestep: '10',
     starttime: start,
@@ -9464,16 +9469,12 @@ const km = (a, b, c, d) => {
   return 2 * R * Math.asin(Math.sqrt(x));
 };
 
-/**
- * Jäsentää WFS-vastauksen (timevaluepair). Palauttaa { name, lat, lon, t, value } viimeisimmästä arvosta, joka ei ole NaN, tai null.
- * Aineisto ei ole luotettua: arvot tarkistetaan ja rajataan.
- */
-function parseObs(xml) {
-  const root = parseXml(xml);
+/** Yhden aseman tiedot WFS-jäsenestä: { name, lat, lon, t, value } viimeisimmästä kelvollisesta arvosta, tai null. */
+function stationOf(member) {
   let name = '';
   let pos = null;
   const pts = [];
-  walk(root, (n) => {
+  walk(member, (n) => {
     if (n.name === 'name' && !name && /locationcode\/name/.test(n.attrs.codeSpace || '')) name = n.text.trim().slice(0, 60);
     if (n.name === 'pos' && !pos) {
       const p = n.text.trim().split(/\s+/).map(Number);
@@ -9491,6 +9492,21 @@ function parseObs(xml) {
   return { name, lat: pos ? pos[0] : null, lon: pos ? pos[1] : null, t: last.t, value: last.v };
 }
 
+/** Kaikki vastauksen asemat, joilla on arvo (NaN-arvot ohitetaan). Aineisto ei ole luotettua: arvot tarkistetaan ja rajataan. */
+function parseObsStations(xml) {
+  const root = parseXml(xml);
+  const members = [];
+  walk(root, (n) => {
+    if (n.name === 'member') members.push(n);
+  });
+  return (members.length ? members : [root]).map(stationOf).filter(Boolean);
+}
+
+/** Ensimmäinen asema, jolla on arvo (yhteensopivuus): { name, lat, lon, t, value } tai null. */
+function parseObs(xml) {
+  return parseObsStations(xml)[0] || null;
+}
+
 /** Hakee havainnon. { ok:true, name, value, t, km, note } tai { ok:false, reason } (ei asemaa lähellä). Heittää verkko- ja muotovirheistä. */
 async function fetchObs(lat, lon, { fetchFn = defaultFetch, now = Date.now(), timeoutMs = 8000, signal = null } = {}) {
   const text = await timedRequest(fetchFn, obsUrl(lat, lon, now), {}, { timeoutMs, signal, label: 'Havainto' }, (res) => {
@@ -9498,14 +9514,17 @@ async function fetchObs(lat, lon, { fetchFn = defaultFetch, now = Date.now(), ti
     return res.text();
   });
   if (text.length > MAX_TEXT) throw new Error('Havainto: vastaus on liian suuri');
-  const o = parseObs(text);
-  if (!o) return { ok: false, reason: 'ei havaintoa viimeisen tunnin ajalta' };
-  const dist = o.lat != null ? km(lat, lon, o.lat, o.lon) : null;
-  if (dist != null && dist > MAX_KM) return { ok: false, reason: `lähin asema ${Math.round(dist)} km päässä` };
-  if (now - o.t > 90 * 60000) return { ok: false, reason: 'havainto on vanha' };
+  const all = parseObsStations(text).map((o) => ({ ...o, km: o.lat != null ? km(lat, lon, o.lat, o.lon) : null }));
+  if (!all.length) return { ok: false, reason: 'ei havaintoa viimeisen tunnin ajalta' };
+  const fresh = all.filter((o) => now - o.t <= 90 * 60000);
+  if (!fresh.length) return { ok: false, reason: 'havainto on vanha' };
+  const near = fresh.filter((o) => o.km == null || o.km <= MAX_KM).sort((a, b) => (a.km ?? MAX_KM) - (b.km ?? MAX_KM));
+  if (!near.length) return { ok: false, reason: `lähin asema ${Math.round(Math.min(...fresh.map((o) => o.km)))} km päässä` };
+  const o = near[0];
+  const dist = o.km;
   return { ok: true, ...o, km: dist, note: `${o.name || 'asema'}${dist != null ? `, ${Math.round(dist)} km` : ''}` };
 }
-return { OBS_BASE, obsUrl, parseObs, fetchObs };
+return { OBS_BASE, obsUrl, parseObsStations, parseObs, fetchObs };
 })();
 
 // ---- radar.js ----
@@ -10689,7 +10708,8 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       return new Response(syntheticObsSeries({ fmisids: url.searchParams.getAll('fmisid'), startMs: start, endMs: end, scenario, nowMs: nowMs ?? Date.now() }), { headers: { 'content-type': 'text/xml' } });
     }
     if (url.hostname === 'opendata.fmi.fi') {
-      const [la, lo] = (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);
+      const bb = (url.searchParams.get('bbox') || '').split(',').map(Number);
+      const [la, lo] = bb.length === 4 && bb.every(Number.isFinite) ? [(bb[1] + bb[3]) / 2, (bb[0] + bb[2]) / 2] : (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);
       return new Response(syntheticObs({ lat: la, lon: lo, nowMs: nowMs ?? Date.now(), scenario }), { headers: { 'content-type': 'text/xml' } });
     }
     if (url.hostname === 'geocoding-api.open-meteo.com') {
@@ -14733,8 +14753,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.9.0';
-const BUILD = 'ca02eda8a7'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.9.1';
+const BUILD = '73d332c25e'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

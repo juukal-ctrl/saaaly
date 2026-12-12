@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.9.1 – Sääaseman havainto toimii taas
+
+- Korjaus: lähimmän sääaseman havainto ei löytynyt, koska Ilmatieteen laitoksen koordinaattihaku palauttaa nykyään tyhjän vastauksen. Siksi Varmuus-sivun havaintokortti ei näkynyt eikä versiossa 1.9.0 tullut havaintokorjaus toiminut. Nyt asemat haetaan noin 35 km:n alueelta ja niistä valitaan lähin, jolla on tuore mittaus. Tarkistettu oikealla datalla: Turku (Artukainen 5 km), Helsinki (Kaisaniemi), Rovaniemi, Kuusamo ja Utsjoki (Kevo 17 km).
+
 ## 1.9.0 – Tekoälymalli mukaan ja havainto korjaa lähitunnit
 
 - **ECMWF:n tekoälymalli AIFS yhdeksänneksi malliksi.** AIFS on koneoppimalla opittu ennustemalli, joka lähtee samasta ilmakehän tilasta kuin ECMWF:n tavallinen malli. Se on vahva laajoissa sääjärjestelmissä muutaman päivän päähän, mutta karkeampi paikallisissa yksityiskohdissa. Siksi sen paino yhdistelmässä kasvaa ennusteen iän mukaan: lähitunneilla pieni, viikon päässä lähes ECMWF:n veroinen. Se näkyy myös Varmuus-sivun helmissä ja mallivertailussa.

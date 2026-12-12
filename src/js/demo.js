@@ -666,7 +666,8 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       return new Response(syntheticObsSeries({ fmisids: url.searchParams.getAll('fmisid'), startMs: start, endMs: end, scenario, nowMs: nowMs ?? Date.now() }), { headers: { 'content-type': 'text/xml' } });
     }
     if (url.hostname === 'opendata.fmi.fi') {
-      const [la, lo] = (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);
+      const bb = (url.searchParams.get('bbox') || '').split(',').map(Number);
+      const [la, lo] = bb.length === 4 && bb.every(Number.isFinite) ? [(bb[1] + bb[3]) / 2, (bb[0] + bb[2]) / 2] : (url.searchParams.get('latlon') || '60.45,22.27').split(',').map(Number);
       return new Response(syntheticObs({ lat: la, lon: lo, nowMs: nowMs ?? Date.now(), scenario }), { headers: { 'content-type': 'text/xml' } });
     }
     if (url.hostname === 'geocoding-api.open-meteo.com') {
