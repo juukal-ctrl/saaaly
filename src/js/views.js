@@ -87,7 +87,8 @@ export function selLabel(sel) {
 
 export function placeHtml(place) {
   if (!place || !place.name) return '<span class="place-name"><span class="pn">Haetaan sijaintia…</span></span><span class="place-sub">Hetki vain</span><span class="sr-only">, vaihda paikkakuntaa</span>';
-  const sub = placeSubtitle(place);
+  // Yläpalkin pilleriin ei mahdu maata: kotimaan paikoista jätetään ", Suomi" pois (paikkapaneelissa se näkyy edelleen).
+  const sub = placeSubtitle(place).replace(/, Suomi$/, '');
   const note = place.note ? ` (${place.note})` : '';
   const pin = place.gps ? `<span class="pin" title="Perustuu sijaintiisi">${SVG.locate}</span>` : '';
   // Painikkeen nimi = näkyvä paikka + piiloteksti (WCAG 2.5.3), ei erillistä aria-labelia.
@@ -592,7 +593,7 @@ function longDaysHtml({ days, pos, state }) {
     const sym = d.pWet >= 0.5 ? (snowy ? 'snow' : d.tmax.mid <= 2 ? 'sleet' : 'rain') : null;
     const label = `, alin noin ${fmtTemp(d.tmin.mid)} (${fmtTemp(d.tmin.lo)}…${fmtTemp(d.tmin.hi)}), ylin noin ${fmtTemp(d.tmax.mid)} (${fmtTemp(d.tmax.lo)}…${fmtTemp(d.tmax.hi)})${wet ? `, ${snowy ? 'lumisateen' : 'sateen'} todennäköisyys ${pct10(d.pWet)}` : ''}`;
     return `<div class="wd lr" role="listitem"><span class="wd-n"><b>${esc(cap(weekday(d.date)))}</b> <small>${esc(fmtDM(d.date))}</small></span>${sym ? icon3d(sym, true, 0) : '<span class="lr-ico" aria-hidden="true"></span>'}<span class="sr-only">${esc(label)}</span>
-      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi">${esc(fmtTemp(d.tmax.mid))}</em></span></span>
+      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span><em class="lo" style="right:max(calc(${(100 - bl).toFixed(1)}% + 8px), calc(${(100 - left).toFixed(1)}% + 22px))">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi" style="left:max(calc(${(bl + bw).toFixed(1)}% + 8px), calc(${(left + width).toFixed(1)}% + 22px))">${esc(fmtTemp(d.tmax.mid))}</em></span>
       <span class="wd-x" aria-hidden="true">${wet ? `<span class="lr-k">${snowy ? 'lunta' : 'sade'}</span><span>${esc(wet)}</span>` : ''}</span></div>`;
   });
   return `<h3 class="lr-h">Päivät 8–${7 + days.length} <span>epävarmempi</span></h3>
