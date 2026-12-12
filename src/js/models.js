@@ -10,7 +10,8 @@
 // maxLat: malli ei kata tätä pohjoisempia paikkoja, joten sitä ei haeta turhaan.
 //
 // Ilmatieteen laitoksen oma malli (fmi_seamless) ei ole Open-Meteossa, joten se on poistettu listalta.
-// MET Nordic ja DMI HARMONIE ovat samaa mallisukua, joten DMI:n paino on pienempi.
+// MET Nordic ja DMI HARMONIE ovat samaa mallisukua, joten DMI:n paino on pienempi. AIFS ja IFS jakavat lähtötilan, joten
+// AIFS:n paino pidetään IFS:ää pienempänä.
 
 export const MODELS = [
   { key: 'ecmwf', ids: ['ecmwf_ifs', 'ecmwf_ifs025'], label: 'ECMWF IFS', short: 'ECMWF', weight: 1.4, lead: [1.2, 1.3, 1.5, 1.6] },
@@ -21,6 +22,9 @@ export const MODELS = [
   { key: 'ukmo', ids: ['ukmo_seamless'], label: 'UK Met Office', short: 'UKMO', weight: 1.0, lead: [1.0, 1.0, 1.1, 1.1] },
   { key: 'gfs', ids: ['gfs_seamless'], label: 'NOAA GFS', short: 'GFS', weight: 0.6, lead: [0.5, 0.5, 0.6, 0.6] },
   { key: 'gem', ids: ['gem_seamless'], label: 'Kanadan GEM', short: 'GEM', weight: 0.5, lead: [0.4, 0.4, 0.5, 0.5] },
+  // ECMWF:n tekoälymalli: koneoppimalla opittu ennuste samasta lähtötilasta kuin IFS. Vahva laajoissa sääjärjestelmissä
+  // muutaman päivän päähän, karkeampi (25 km) paikallisissa yksityiskohdissa, joten paino kasvaa ennusteen iän mukaan.
+  { key: 'aifs', ids: ['ecmwf_aifs025_single'], label: 'ECMWF AIFS (tekoäly)', short: 'AIFS', weight: 0.9, lead: [0.5, 0.8, 1.1, 1.2], optional: true },
 ];
 
 const LEAD_CENTERS = [12, 42, 90, 144];

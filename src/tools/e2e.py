@@ -298,10 +298,13 @@ with sync_playwright() as pw:
     def t_models():
         goto_page(page, 3)
         page.click('#models summary')
-        expect(page.locator('#models .tbl tbody tr')).to_have_count(9)  # 8 mallia + yhdistelmä
+        expect(page.locator('#models .tbl tbody tr')).to_have_count(10)  # 9 mallia + yhdistelmä
+        expect(page.locator('#models .tbl tbody')).to_contain_text('AIFS')
         expect(page.locator('#models .tbl tr.blend')).to_contain_text('Yhdistelmä')
-        expect(page.locator('#certainty .pearl')).to_have_count(16)  # 8 mallia, tänään ja huomenna
+        expect(page.locator('#certainty .pearl')).to_have_count(18)  # 9 mallia, tänään ja huomenna
         expect(page.locator('#certainty .cert-c.obs')).to_contain_text('Esimerkkiasema')
+        expect(page.locator('#certainty .cert-c.obs')).to_contain_text('Mallien yhdistelmä')
+        expect(page.locator('#certainty .cert-c.obs')).to_contain_text(re.compile(r'SääÄly korjasi lähituntien lämpötilaa|Korjausta ei tarvittu'))
         acc = page.locator('#certainty .cert-c.acc')
         expect(acc).to_have_count(1)
         expect(acc).to_contain_text('SääÄlyn osuvuus')
@@ -1007,7 +1010,7 @@ with sync_playwright() as pw:
         n = len(gemini_calls)
         page.click('.ask-btn')
         ask(page, 'Mitä pukisin tänään?')
-        expect(page.locator('.msg.bot .src').last).to_have_text(re.compile(r'^Sovelluksen oma laskenta · \d+/8 mallia$'), timeout=8000)
+        expect(page.locator('.msg.bot .src').last).to_have_text(re.compile(r'^Sovelluksen oma laskenta · \d+/9 mallia$'), timeout=8000)
         assert len(gemini_calls) == n, 'avaimen poiston jälkeen kutsuttiin Geminiä'
         page.click('.sheet-head [data-act=close]')
     check('avaimen poisto palauttaa chatin omaan laskentaan', t_clearkey)
@@ -1522,7 +1525,7 @@ with sync_playwright() as pw:
         page13.goto(BASE)
         ready(page13)
         goto_page(page13, 3)
-        expect(page13.locator('#certainty .pearl')).to_have_count(16)
+        expect(page13.locator('#certainty .pearl')).to_have_count(18)
         page13.wait_for_timeout(800)
         assert len(val_calls) >= 1, 'tiivistelmää ei yritetty hakea'
         assert page13.locator('#certainty .cert-c.acc').count() == 0, 'epäonnistunut lähde ei saa näkyä'

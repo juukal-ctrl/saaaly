@@ -25,7 +25,7 @@ export const SOURCE_INFO = {
     provider: 'Ilmatieteen laitos, avoin data',
     url: 'https://www.ilmatieteenlaitos.fi/avoin-data',
     license: 'CC BY 4.0',
-    note: 'Lähimmän sääaseman mitattu lämpötila: vertailukohta ennusteelle (Varmuus-sivu).',
+    note: 'Lähimmän sääaseman mitattu lämpötila. Sillä korjataan lähituntien lämpötilaennustetta: ero mallien yhdistelmään vaimenee noin 10 tunnissa. Näkyy myös Varmuus-sivulla.',
   },
   accuracy: {
     name: 'Ennusteiden osuvuus',

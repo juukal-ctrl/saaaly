@@ -194,9 +194,9 @@ test('tunnit kohdistuvat paikalliseen aikaan; UV säämalleista ja ilmanlaadusta
   assert.equal(a.uvSrc, 'ilmanlaatu', 'malleilla ei UV:tä: ilmanlaadun UV käytetään');
   const withUv = build({ uv: (i, d, h) => (h >= 11 && h <= 15 ? 3.1 : 0) }).fc;
   const b = hourAir(withUv, air, i14);
-  assert.equal(b.uv, 3.1);
+  assert.ok(Math.abs(b.uv - 3.1) < 1e-9);
   assert.equal(b.uvSrc, 'malli');
-  assert.equal(hourAir(withUv, null, i14).uv, 3.1, 'UV toimii ilman ilmanlaadun lähdettä');
+  assert.ok(Math.abs(hourAir(withUv, null, i14).uv - 3.1) < 1e-9, 'UV toimii ilman ilmanlaadun lähdettä');
   assert.equal(hourAir(fc, null, i14), null, 'ei mitään tietoa: ei riviä');
 });
 

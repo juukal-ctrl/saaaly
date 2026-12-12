@@ -169,7 +169,7 @@ test('sade: huomisen sateen ajankohta ja määrä tulevat datasta', async () => 
   assert.match(t, /Huomenna sataa/);
   assert.match(t, /klo 07–10/);
   assert.match(t, /3,0 mm/);
-  assert.match(t, /Kaikki 8 mallia ennustavat sadetta/);
+  assert.match(t, /Kaikki 9 mallia ennustavat sadetta/);
   assert.match(await ask('Sataako tänään?'), /Tänään ei sada/);
 });
 
@@ -239,7 +239,7 @@ test('mallit: nimetyn mallin omat luvut ja mallien yksimielisyys', async () => {
   assert.match(t, /yhdistelmä: sade 3,0 mm/);
   const all = await ask('Mitä mallit ennustavat huomiselle?');
   for (const name of ['ECMWF', 'MET Nordic', 'ICON', 'Météo-France', 'UKMO', 'GFS', 'GEM']) assert.ok(all.includes(name), name);
-  assert.match(all, /Kaikki 8 mallia ennustavat sadetta/);
+  assert.match(all, /Kaikki 9 mallia ennustavat sadetta/);
   assert.match(await ask('Ovatko mallit samaa mieltä?'), /Mallit ovat .* samaa mieltä/);
   const fmi = await ask('Mitä FMI sanoo huomisesta?');
   assert.match(fmi, /Ilmatieteen laitos.*ei käytä sitä/);

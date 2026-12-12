@@ -319,7 +319,8 @@ __m['models'] = (() => {
 // maxLat: malli ei kata tätä pohjoisempia paikkoja, joten sitä ei haeta turhaan.
 //
 // Ilmatieteen laitoksen oma malli (fmi_seamless) ei ole Open-Meteossa, joten se on poistettu listalta.
-// MET Nordic ja DMI HARMONIE ovat samaa mallisukua, joten DMI:n paino on pienempi.
+// MET Nordic ja DMI HARMONIE ovat samaa mallisukua, joten DMI:n paino on pienempi. AIFS ja IFS jakavat lähtötilan, joten
+// AIFS:n paino pidetään IFS:ää pienempänä.
 
 const MODELS = [
   { key: 'ecmwf', ids: ['ecmwf_ifs', 'ecmwf_ifs025'], label: 'ECMWF IFS', short: 'ECMWF', weight: 1.4, lead: [1.2, 1.3, 1.5, 1.6] },
@@ -330,6 +331,9 @@ const MODELS = [
   { key: 'ukmo', ids: ['ukmo_seamless'], label: 'UK Met Office', short: 'UKMO', weight: 1.0, lead: [1.0, 1.0, 1.1, 1.1] },
   { key: 'gfs', ids: ['gfs_seamless'], label: 'NOAA GFS', short: 'GFS', weight: 0.6, lead: [0.5, 0.5, 0.6, 0.6] },
   { key: 'gem', ids: ['gem_seamless'], label: 'Kanadan GEM', short: 'GEM', weight: 0.5, lead: [0.4, 0.4, 0.5, 0.5] },
+  // ECMWF:n tekoälymalli: koneoppimalla opittu ennuste samasta lähtötilasta kuin IFS. Vahva laajoissa sääjärjestelmissä
+  // muutaman päivän päähän, karkeampi (25 km) paikallisissa yksityiskohdissa, joten paino kasvaa ennusteen iän mukaan.
+  { key: 'aifs', ids: ['ecmwf_aifs025_single'], label: 'ECMWF AIFS (tekoäly)', short: 'AIFS', weight: 0.9, lead: [0.5, 0.8, 1.1, 1.2], optional: true },
 ];
 
 const LEAD_CENTERS = [12, 42, 90, 144];
@@ -3250,7 +3254,7 @@ const SOURCE_INFO = {
     provider: 'Ilmatieteen laitos, avoin data',
     url: 'https://www.ilmatieteenlaitos.fi/avoin-data',
     license: 'CC BY 4.0',
-    note: 'Lähimmän sääaseman mitattu lämpötila: vertailukohta ennusteelle (Varmuus-sivu).',
+    note: 'Lähimmän sääaseman mitattu lämpötila. Sillä korjataan lähituntien lämpötilaennustetta: ero mallien yhdistelmään vaimenee noin 10 tunnissa. Näkyy myös Varmuus-sivulla.',
   },
   accuracy: {
     name: 'Ennusteiden osuvuus',
@@ -3670,6 +3674,78 @@ function weekTrend(w) {
   return { cls: 'even', text: 'Lähellä tavallista', sub: 'ei selvää suuntaa lämpimämpään tai kylmempään' };
 }
 return { ENS_BASE, ARCHIVE_BASE, ENSEMBLES, LONG_DAYS, LONG_WEEKS, NORMAL_YEARS, ensUrl, archiveUrl, parseEnsemble, quantile, longDays, longWeeks, normalsFrom, normalSpans, fetchEnsemble, fetchLongRange, longView, weekTrend };
+})();
+
+// ---- obsfix.js ----
+__m['obsfix'] = (() => {
+// obsfix.js: lähituntien lämpötilan korjaus lähimmän sääaseman havainnolla.
+// Kun asema mittaa eri lämpötilan kuin mallien yhdistelmä samalla hetkellä, ero lisätään ennusteeseen ja se
+// vaimenee eksponentiaalisesti (aikavakio 3 h, käytännössä poissa noin 10 tunnissa). Mallit pysyvät pohjana:
+// korjaus on rajattu ±4 °C:een, ja kaukana olevan aseman havainto vaikuttaa vähemmän.
+
+const { nowPosition, snapshot } = __m['blend'];
+const { zonedToUtcMs, clamp } = __m['util'];
+
+const OBS_TAU_H = 3; // vaimenemisen aikavakio
+const OBS_MAX_C = 4; // suurin sallittu korjaus
+const OBS_MIN_C = 0.3; // pienempi ero on mittaus- ja interpolointikohinaa
+const OBS_MAX_AGE_MS = 90 * 60000;
+const W_MIN = 0.03; // tätä pienempi paino ei muuta lukuja näkyvästi
+
+/** Aseman etäisyyden vaikutus: 10 km:iin asti täysi, 35 km:n päässä puolet. Tuntematon etäisyys = varovainen. */
+function distFactor(km) {
+  if (km == null || !Number.isFinite(km)) return 0.7;
+  return clamp(1 - Math.max(0, km - 10) / 50, 0.45, 1);
+}
+
+/**
+ * Korjauksen suuruus havaintohetkellä: { d, raw, model, t, km } tai null, jos havaintoa ei voi käyttää.
+ * d = lisäys ennusteeseen havaintohetkellä (°C), raw = havainto − malli ennen rajausta.
+ */
+function obsCorrection(fc, obs, nowMs) {
+  if (!fc?.hours?.length || !obs || !Number.isFinite(obs.value) || !Number.isFinite(obs.t)) return null;
+  if (nowMs - obs.t > OBS_MAX_AGE_MS || obs.t - nowMs > 15 * 60000) return null;
+  const { idx, frac } = nowPosition(fc, obs.t);
+  const model = snapshot(fc, idx, frac).temp;
+  if (!Number.isFinite(model)) return null;
+  const raw = obs.value - model;
+  let d = clamp(raw * distFactor(obs.km), -OBS_MAX_C, OBS_MAX_C);
+  if (Math.abs(d) < OBS_MIN_C) d = 0;
+  return { d, raw, model, t: obs.t, km: obs.km ?? null, name: obs.name || '' };
+}
+
+/** Korjauksen paino tunnille, joka alkaa hetkellä hourMs: täysi havaintohetkeen asti, sitten vaimeneva. */
+function obsWeight(hourMs, obsMs) {
+  const dt = (hourMs - obsMs) / 3600e3;
+  if (dt < -2) return 0; // menneet tunnit pysyvät mallien mukaisina
+  return Math.exp(-Math.max(0, dt) / OBS_TAU_H);
+}
+
+/**
+ * Palauttaa korjatun ennusteen (uusi olio, alkuperäinen ennallaan) ja tiedon korjauksesta kentässä obsFix.
+ * Lämpötila, tuntuu-lämpötila ja vaihteluväli siirtyvät samalla määrällä; päivien ylin ja alin lasketaan uudelleen.
+ * Sateen olomuotoon ja sääsymboliin ei kosketa: ne tulevat malleista, joilla on koko ilmakehän tila.
+ */
+function applyObs(fc, obs, nowMs) {
+  const c = obsCorrection(fc, obs, nowMs);
+  if (!c || c.d === 0) return c ? { ...fc, obsFix: { ...c, hours: 0 } } : fc;
+  let changed = 0;
+  const hours = fc.hours.map((h) => {
+    const w = obsWeight(zonedToUtcMs(h.t, fc.tz), c.t);
+    if (w < W_MIN) return h;
+    const add = c.d * w;
+    changed++;
+    const sh = (x) => (x == null ? x : x + add);
+    return { ...h, temp: h.temp + add, tLo: sh(h.tLo), tHi: sh(h.tHi), feels: sh(h.feels), obsAdd: add };
+  });
+  const days = fc.days.map((d) => {
+    const hs = hours.slice(d.from, d.to + 1);
+    if (!hs.some((h) => h.obsAdd)) return d;
+    return { ...d, tmin: Math.min(...hs.map((h) => h.temp)), tmax: Math.max(...hs.map((h) => h.temp)) };
+  });
+  return { ...fc, hours, days, obsFix: { ...c, hours: changed } };
+}
+return { OBS_TAU_H, OBS_MAX_C, OBS_MIN_C, OBS_MAX_AGE_MS, distFactor, obsCorrection, obsWeight, applyObs };
 })();
 
 // ---- airquality.js ----
@@ -11633,17 +11709,20 @@ function accuracyCardHtml(acc) {
   return `<div class="glass cert-c acc"><b>SääÄlyn osuvuus</b>${body}</div>`;
 }
 
-function certPageHtml({ fc, results, nowMs, obs = null, acc = null }) {
-  const ci = certaintyInfo(fc, results, nowMs);
+function certPageHtml({ fc, fcRaw = fc, results, nowMs, obs = null, acc = null }) {
+  const ci = certaintyInfo(fcRaw, results, nowMs);
   const card = (c, label) => `<div class="glass cert-c"><b>${esc(label)} · ${esc(c.agree)}</b><span>${esc(c.sub)}</span></div>`;
   let obsCard = '';
   if (obs && Number.isFinite(obs.value)) {
-    const { idx, frac } = nowPosition(fc, nowMs);
-    const s = snapshot(fc, idx, frac);
+    // Verrataan havaintoa mallien yhdistelmään havaintohetkellä (ennen korjausta): kertoo, kuinka hyvin mallit osuivat.
+    const { idx, frac } = nowPosition(fcRaw, obs.t);
+    const s = snapshot(fcRaw, idx, frac);
     const diff = s.temp - obs.value;
     const at = new Date(obs.t).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit', timeZone: fc.tz }).replace(':', '.');
-    const verdict = Math.abs(diff) < 1 ? 'ennuste osuu' : Math.abs(diff) < 2.5 ? 'ennuste lähellä' : diff > 0 ? 'ennuste liian lämmin' : 'ennuste liian kylmä';
-    obsCard = `<div class="glass cert-c obs"><b>Havainto · ${esc(verdict)}</b><span>${esc(`${obs.name || 'Lähin asema'}${Number.isFinite(obs.km) ? ` (${Math.round(obs.km)} km)` : ''} mittasi ${fmtTemp(obs.value, { digits: 1 })} klo ${at}. SääÄly: ${fmtTemp(s.temp, { digits: 1 })}, ero ${fmtNum(Math.abs(diff), 1)}°.`)}</span><small>Ilmatieteen laitoksen avoin data</small></div>`;
+    const verdict = Math.abs(diff) < 1 ? 'mallit osuvat' : Math.abs(diff) < 2.5 ? 'mallit lähellä' : diff > 0 ? 'mallit liian lämpimiä' : 'mallit liian kylmiä';
+    const fix = fc.obsFix;
+    const fixText = fix && fix.d ? ` SääÄly korjasi lähituntien lämpötilaa ${fix.d > 0 ? '+' : '−'}${fmtNum(Math.abs(fix.d), 1)}°; korjaus vaimenee noin 10 tunnissa takaisin mallien ennusteeseen.` : fix ? ' Korjausta ei tarvittu.' : '';
+    obsCard = `<div class="glass cert-c obs"><b>Havainto · ${esc(verdict)}</b><span>${esc(`${obs.name || 'Lähin asema'}${Number.isFinite(obs.km) ? ` (${Math.round(obs.km)} km)` : ''} mittasi ${fmtTemp(obs.value, { digits: 1 })} klo ${at}. Mallien yhdistelmä: ${fmtTemp(s.temp, { digits: 1 })}, ero ${fmtNum(Math.abs(diff), 1)}°.${fixText}`)}</span><small>Ilmatieteen laitoksen avoin data</small></div>`;
   }
   return `<p class="kick">Varmuus</p><h2 class="hl"><b>${esc(ci.l1)}</b> <span>${esc(ci.l2)}</span></h2>
     <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä yksimielisempiä mallit ovat. Yksimielisyys ei takaa osumaa: kun mallit ovat eri mieltä, kannattaa varautua useampaan vaihtoehtoon.</p>
@@ -14636,6 +14715,7 @@ const { logoPalette, logoSvg, logoDataUrl } = __m['logo'];
 const { nextViewport, MIN_TOP_PX } = __m['viewport'];
 const { RANGES: MG_RANGES } = __m['meteogram'];
 const { fetchLongRange, longView } = __m['longrange'];
+const { applyObs } = __m['obsfix'];
 const { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } = __m['ai'];
 const { answerQuestion } = __m['answer'];
 const { verdict } = __m['advice'];
@@ -14653,8 +14733,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.8.1';
-const BUILD = 'be8afb4e9f'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.9.0';
+const BUILD = 'ca02eda8a7'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -14942,6 +15022,21 @@ function currentObs(now) {
   return o.raw;
 }
 
+/** Varmuus-sivu. Havaintokortti vertaa havaintoa mallien yhdistelmään ennen korjausta. */
+function renderCert(now = nowMs()) {
+  if (!state.fc) return;
+  patch('certainty', el.certainty, certPageHtml({ fc: state.fc, fcRaw: state.fcRaw || state.fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
+}
+
+/**
+ * Asettaa ennusteen: state.fcRaw = mallien yhdistelmä, state.fc = sama lähimmän aseman havainnolla korjattuna (js/obsfix.js).
+ * Ilman havaintoa ne ovat sama olio.
+ */
+function setFc(fc, now = nowMs()) {
+  state.fcRaw = fc;
+  state.fc = fc ? applyObs(fc, currentObs(now), now) : null;
+}
+
 /** Hakee havainnon Suomessa olevalle paikalle. Hiljainen lisälähde kuten tutkaennuste. */
 async function refreshObs({ ignoreAge = false } = {}) {
   const p = state.place;
@@ -14956,9 +15051,16 @@ async function refreshObs({ ignoreAge = false } = {}) {
   } finally {
     if (obsBusy === key) obsBusy = '';
   }
-  if (state.fc) {
-    renderHours();
-    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
+  if (state.fcRaw && ncKey(state.place) === key) {
+    const before = state.fc?.obsFix?.d ?? 0;
+    setFc(state.fcRaw);
+    if (Math.abs((state.fc.obsFix?.d ?? 0) - before) >= 0.05) {
+      renderAll();
+      updateSky();
+    } else {
+      renderHours();
+      renderCert();
+    }
   }
 }
 
@@ -14984,7 +15086,7 @@ async function refreshAccuracy({ ignoreAge = false } = {}) {
   } finally {
     accBusy = false;
   }
-  if (state.fc) patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
+  if (state.fc) renderCert();
 }
 
 let airBusy = false;
@@ -15213,7 +15315,7 @@ function renderAll() {
   renderAdvice(fc, now);
   renderHours(now);
   renderWeek(now);
-  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
+  renderCert(now);
   const wasOpen = $('.models-d', el.models)?.open;
   if (patch('models', el.models, modelsHtml({ results: state.results, fc, nowMs: now })) && wasOpen) $('.models-d', el.models).open = true;
   sizeStage();
@@ -15499,7 +15601,7 @@ function restoreCache() {
   if (!Number.isFinite(c.fetchedAt) || nowMs() - c.fetchedAt > CACHE_MAX_AGE) return false;
   try {
     const results = c.results.map((r) => ({ ...r, model: MODELS.find((m) => m.key === r.key) })).filter((r) => r.model);
-    state.fc = blendForecast(results, { nowMs: nowMs() });
+    setFc(blendForecast(results, { nowMs: nowMs() }));
     state.results = results;
     state.fetchedAt = c.fetchedAt;
     return true;
@@ -15732,7 +15834,7 @@ async function runLoad({ manual = false, signal } = {}) {
     return;
   }
   state.results = results;
-  state.fc = fc;
+  setFc(fc);
   state.fetchedAt = nowMs();
   state.error = '';
   rememberForecast(placeKey(place), { at: state.fetchedAt, fc, results });
@@ -15755,13 +15857,14 @@ async function runLoad({ manual = false, signal } = {}) {
 function setPlace(place) {
   state.place = place;
   state.fc = null;
+  state.fcRaw = null;
   state.results = null;
   state.error = '';
   // Nopea vaihto: äskettäin haettu ennuste (esim. suosikki) näkyy heti, ja uusi haku päivittää sen taustalla.
   // Edellisen paikan kesken oleva haku perutaan (load), ja sen myöhästynyt vastaus ohitetaan (loadSeq).
   const hit = placeData.get(placeKey(place));
   if (hit && nowMs() - hit.at < SWITCH_CACHE_MS) {
-    state.fc = hit.fc;
+    setFc(hit.fc);
     state.results = hit.results;
     state.fetchedAt = hit.at;
   }

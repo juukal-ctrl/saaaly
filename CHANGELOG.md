@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.9.0 – Tekoälymalli mukaan ja havainto korjaa lähitunnit
+
+- **ECMWF:n tekoälymalli AIFS yhdeksänneksi malliksi.** AIFS on koneoppimalla opittu ennustemalli, joka lähtee samasta ilmakehän tilasta kuin ECMWF:n tavallinen malli. Se on vahva laajoissa sääjärjestelmissä muutaman päivän päähän, mutta karkeampi paikallisissa yksityiskohdissa. Siksi sen paino yhdistelmässä kasvaa ennusteen iän mukaan: lähitunneilla pieni, viikon päässä lähes ECMWF:n veroinen. Se näkyy myös Varmuus-sivun helmissä ja mallivertailussa.
+- **Lähimmän sääaseman havainto korjaa lähituntien lämpötilaa.** Jos Ilmatieteen laitoksen asema mittaa eri lämpötilan kuin mallien yhdistelmä, ero siirretään ennusteeseen. Korjaus on täysi havaintohetkellä ja vaimenee noin 10 tunnissa takaisin mallien ennusteeseen (puolet jäljellä noin 2 tunnin päästä). Mallit pysyvät pohjana: korjaus on enintään ±4°, yli 10 km:n päässä olevan aseman havainto vaikuttaa vähemmän, eikä yli 90 minuuttia vanhaa havaintoa käytetä. Sateen olomuoto ja sääsymboli tulevat edelleen malleista.
+- Varmuus-sivun havaintokortti vertaa nyt havaintoa mallien yhdistelmään ja kertoo, paljonko SääÄly korjasi.
+
 ## 1.8.1 – Viikko 5 näkyy
 
 - Korjaus: pitkän ennusteen viikko 5 jäi pois, koska parviennusteen viimeinen päivä on usein vajaa (ajo loppuu kesken päivän), ja viikko hylättiin, jos siitä puuttui yksikin päivä. Nyt viikko lasketaan, kun siitä on vähintään neljä päivää, ja kortissa kerrotaan, montako päivää ennuste kattaa. Sademäärä skaalataan koko viikolle.

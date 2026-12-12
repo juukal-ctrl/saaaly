@@ -13,6 +13,7 @@ import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
 import { nextViewport, MIN_TOP_PX } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
 import { fetchLongRange, longView } from './longrange.js';
+import { applyObs } from './obsfix.js';
 import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
 import { verdict } from './advice.js';
@@ -30,7 +31,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.8.1';
+const VERSION = '1.9.0';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -319,6 +320,21 @@ function currentObs(now) {
   return o.raw;
 }
 
+/** Varmuus-sivu. Havaintokortti vertaa havaintoa mallien yhdistelmään ennen korjausta. */
+function renderCert(now = nowMs()) {
+  if (!state.fc) return;
+  patch('certainty', el.certainty, certPageHtml({ fc: state.fc, fcRaw: state.fcRaw || state.fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
+}
+
+/**
+ * Asettaa ennusteen: state.fcRaw = mallien yhdistelmä, state.fc = sama lähimmän aseman havainnolla korjattuna (js/obsfix.js).
+ * Ilman havaintoa ne ovat sama olio.
+ */
+function setFc(fc, now = nowMs()) {
+  state.fcRaw = fc;
+  state.fc = fc ? applyObs(fc, currentObs(now), now) : null;
+}
+
 /** Hakee havainnon Suomessa olevalle paikalle. Hiljainen lisälähde kuten tutkaennuste. */
 async function refreshObs({ ignoreAge = false } = {}) {
   const p = state.place;
@@ -333,9 +349,16 @@ async function refreshObs({ ignoreAge = false } = {}) {
   } finally {
     if (obsBusy === key) obsBusy = '';
   }
-  if (state.fc) {
-    renderHours();
-    patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
+  if (state.fcRaw && ncKey(state.place) === key) {
+    const before = state.fc?.obsFix?.d ?? 0;
+    setFc(state.fcRaw);
+    if (Math.abs((state.fc.obsFix?.d ?? 0) - before) >= 0.05) {
+      renderAll();
+      updateSky();
+    } else {
+      renderHours();
+      renderCert();
+    }
   }
 }
 
@@ -361,7 +384,7 @@ async function refreshAccuracy({ ignoreAge = false } = {}) {
   } finally {
     accBusy = false;
   }
-  if (state.fc) patch('certainty', el.certainty, certPageHtml({ fc: state.fc, results: state.results, nowMs: nowMs(), obs: currentObs(nowMs()), acc: currentAcc(nowMs()) }));
+  if (state.fc) renderCert();
 }
 
 let airBusy = false;
@@ -590,7 +613,7 @@ function renderAll() {
   renderAdvice(fc, now);
   renderHours(now);
   renderWeek(now);
-  patch('certainty', el.certainty, certPageHtml({ fc, results: state.results, nowMs: now, obs: currentObs(now), acc: currentAcc(now) }));
+  renderCert(now);
   const wasOpen = $('.models-d', el.models)?.open;
   if (patch('models', el.models, modelsHtml({ results: state.results, fc, nowMs: now })) && wasOpen) $('.models-d', el.models).open = true;
   sizeStage();
@@ -876,7 +899,7 @@ function restoreCache() {
   if (!Number.isFinite(c.fetchedAt) || nowMs() - c.fetchedAt > CACHE_MAX_AGE) return false;
   try {
     const results = c.results.map((r) => ({ ...r, model: MODELS.find((m) => m.key === r.key) })).filter((r) => r.model);
-    state.fc = blendForecast(results, { nowMs: nowMs() });
+    setFc(blendForecast(results, { nowMs: nowMs() }));
     state.results = results;
     state.fetchedAt = c.fetchedAt;
     return true;
@@ -1109,7 +1132,7 @@ async function runLoad({ manual = false, signal } = {}) {
     return;
   }
   state.results = results;
-  state.fc = fc;
+  setFc(fc);
   state.fetchedAt = nowMs();
   state.error = '';
   rememberForecast(placeKey(place), { at: state.fetchedAt, fc, results });
@@ -1132,13 +1155,14 @@ async function runLoad({ manual = false, signal } = {}) {
 function setPlace(place) {
   state.place = place;
   state.fc = null;
+  state.fcRaw = null;
   state.results = null;
   state.error = '';
   // Nopea vaihto: äskettäin haettu ennuste (esim. suosikki) näkyy heti, ja uusi haku päivittää sen taustalla.
   // Edellisen paikan kesken oleva haku perutaan (load), ja sen myöhästynyt vastaus ohitetaan (loadSeq).
   const hit = placeData.get(placeKey(place));
   if (hit && nowMs() - hit.at < SWITCH_CACHE_MS) {
-    state.fc = hit.fc;
+    setFc(hit.fc);
     state.results = hit.results;
     state.fetchedAt = hit.at;
   }

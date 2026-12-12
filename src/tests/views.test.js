@@ -23,7 +23,7 @@ test('mallivertailu erottaa "ei kata paikkaa" ja "ei vastannut" toisistaan', () 
   const html = modelsHtml({ results: res, fc, nowMs: NOW });
   assert.match(html, /MET Nordic<\/th><td colspan="3">ei kata tätä paikkaa<\/td>/);
   assert.match(html, /GFS<\/th><td colspan="3">ei vastannut<small>Too many concurrent requests<\/small>/);
-  assert.match(html, /6\/7 mallia/);
+  assert.match(html, /7\/8 mallia/);
 });
 
 // ---------- Sääkaavio ----------

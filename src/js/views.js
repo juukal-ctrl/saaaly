@@ -669,17 +669,20 @@ export function accuracyCardHtml(acc) {
   return `<div class="glass cert-c acc"><b>SääÄlyn osuvuus</b>${body}</div>`;
 }
 
-export function certPageHtml({ fc, results, nowMs, obs = null, acc = null }) {
-  const ci = certaintyInfo(fc, results, nowMs);
+export function certPageHtml({ fc, fcRaw = fc, results, nowMs, obs = null, acc = null }) {
+  const ci = certaintyInfo(fcRaw, results, nowMs);
   const card = (c, label) => `<div class="glass cert-c"><b>${esc(label)} · ${esc(c.agree)}</b><span>${esc(c.sub)}</span></div>`;
   let obsCard = '';
   if (obs && Number.isFinite(obs.value)) {
-    const { idx, frac } = nowPosition(fc, nowMs);
-    const s = snapshot(fc, idx, frac);
+    // Verrataan havaintoa mallien yhdistelmään havaintohetkellä (ennen korjausta): kertoo, kuinka hyvin mallit osuivat.
+    const { idx, frac } = nowPosition(fcRaw, obs.t);
+    const s = snapshot(fcRaw, idx, frac);
     const diff = s.temp - obs.value;
     const at = new Date(obs.t).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit', timeZone: fc.tz }).replace(':', '.');
-    const verdict = Math.abs(diff) < 1 ? 'ennuste osuu' : Math.abs(diff) < 2.5 ? 'ennuste lähellä' : diff > 0 ? 'ennuste liian lämmin' : 'ennuste liian kylmä';
-    obsCard = `<div class="glass cert-c obs"><b>Havainto · ${esc(verdict)}</b><span>${esc(`${obs.name || 'Lähin asema'}${Number.isFinite(obs.km) ? ` (${Math.round(obs.km)} km)` : ''} mittasi ${fmtTemp(obs.value, { digits: 1 })} klo ${at}. SääÄly: ${fmtTemp(s.temp, { digits: 1 })}, ero ${fmtNum(Math.abs(diff), 1)}°.`)}</span><small>Ilmatieteen laitoksen avoin data</small></div>`;
+    const verdict = Math.abs(diff) < 1 ? 'mallit osuvat' : Math.abs(diff) < 2.5 ? 'mallit lähellä' : diff > 0 ? 'mallit liian lämpimiä' : 'mallit liian kylmiä';
+    const fix = fc.obsFix;
+    const fixText = fix && fix.d ? ` SääÄly korjasi lähituntien lämpötilaa ${fix.d > 0 ? '+' : '−'}${fmtNum(Math.abs(fix.d), 1)}°; korjaus vaimenee noin 10 tunnissa takaisin mallien ennusteeseen.` : fix ? ' Korjausta ei tarvittu.' : '';
+    obsCard = `<div class="glass cert-c obs"><b>Havainto · ${esc(verdict)}</b><span>${esc(`${obs.name || 'Lähin asema'}${Number.isFinite(obs.km) ? ` (${Math.round(obs.km)} km)` : ''} mittasi ${fmtTemp(obs.value, { digits: 1 })} klo ${at}. Mallien yhdistelmä: ${fmtTemp(s.temp, { digits: 1 })}, ero ${fmtNum(Math.abs(diff), 1)}°.${fixText}`)}</span><small>Ilmatieteen laitoksen avoin data</small></div>`;
   }
   return `<p class="kick">Varmuus</p><h2 class="hl"><b>${esc(ci.l1)}</b> <span>${esc(ci.l2)}</span></h2>
     <p class="cert-d">Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. Mitä tiiviimpi rypäs, sitä yksimielisempiä mallit ovat. Yksimielisyys ei takaa osumaa: kun mallit ovat eri mieltä, kannattaa varautua useampaan vaihtoehtoon.</p>

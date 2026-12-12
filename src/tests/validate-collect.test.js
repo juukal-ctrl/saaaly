@@ -76,7 +76,7 @@ test('kaksi ajoa: ennusteet päivätiedostoon, havainnot UTC-päivittäin ja tii
   assert.equal(Object.keys(run.stations).length, 10);
   for (const [id, st] of Object.entries(run.stations)) {
     const keys = Object.keys(st.s);
-    assert.equal(keys.length, NORTH.has(Number(id)) ? 8 : 9, `${id}: ${keys}`); // DMI ei kata Lappia
+    assert.equal(keys.length, NORTH.has(Number(id)) ? 9 : 10, `${id}: ${keys}`); // DMI ei kata Lappia
     assert.ok(keys.includes('blend'));
     for (const sr of Object.values(st.s)) {
       assert.equal(sr.t.length, 73);

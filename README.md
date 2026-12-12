@@ -1,6 +1,6 @@
-# SääÄly – AI Weather (versio 1.8.1)
+# SääÄly – AI Weather (versio 1.9.0)
 
-Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
+Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DMI, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja ECMWF:n tekoälymalli AIFS), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi, korjaa lähituntien lämpötilaa lähimmän sääaseman havainnolla ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
 **Osoite:** https://juukal-ctrl.github.io/saaaly/ (Androidin Chromessa: kolmen pisteen valikko → **Lisää aloitusnäytölle**).
 
@@ -48,7 +48,7 @@ Gemini-avaimen lisääminen: hae ilmainen avain osoitteesta aistudio.google.com/
 | Käännä kuutiota sormella sivuttain | Kuutio kääntyy sormen mukana ja asettuu seuraavalle kyljelle; Varmuudesta eteenpäin tulee Koti. Pystysuunnassa sivu vierii kuten ennenkin |
 | Käännä Tunnit-sivulle ja napauta riviä | Rivi avautuu paikallaan. "Näytä 48 tuntia" jatkaa listaa |
 | Valitse Tunnit-sivulla **Kaavio** ja vedä sormella kaavion päällä | Kaavio näyttää valitun hetken lämpötilan, sateen ja tuulen |
-| Avaa Varmuus-sivu | Kahdeksan helmeä tänään ja huomenna; teksti kertoo, ovatko mallit samaa mieltä |
+| Avaa Varmuus-sivu | Yhdeksän helmeä tänään ja huomenna; teksti kertoo, ovatko mallit samaa mieltä |
 | Napauta alapalkin karttapainiketta | Tutka näyttää sateen viimeiset 2 tuntia ja toistuu itsestään; Pilvet näyttää ennusteen tunneittain. Kartta liikkuu sormella, ja takaisin-ele sulkee sen |
 | Odota varoituspäivää | Ilmatieteen laitoksen varoitus näkyy värirenkaalla, oma huomio katkoviivalla. Napautus avaa tekstin |
 | Kysy chatissa: *Milloin sataa seuraavan kerran?*, *Mitä pukisin huomenna?*, *Entä Rovaniemellä?* | Vastaus tulee heti omalla laskennalla, ja ajat täsmäävät sivujen kanssa |
@@ -69,7 +69,7 @@ Sovellus ei käytä omaa palvelinta, mainoksia, analytiikkaa eikä seurantaa. Se
 
 | Osoite | Mihin | Mitä lähtee |
 |---|---|---|
-| `api.open-meteo.com` | Sääennusteet (kahdeksan mallia) | Sijainti pyöristettynä kahteen desimaaliin (noin 1 km) |
+| `api.open-meteo.com` | Sääennusteet (yhdeksän mallia) | Sijainti pyöristettynä kahteen desimaaliin (noin 1 km) |
 | `geocoding-api.open-meteo.com` | Paikkahaku | Hakusana |
 | `api.bigdatacloud.net`, `nominatim.openstreetmap.org` | Paikan nimi sijainnista (jälkimmäinen varalla) | Koordinaatit |
 | `api.met.no` | Tutkaennuste (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
@@ -150,7 +150,7 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (404 kpl)
+node --test tests/*.test.js            # yksikkötestit (409 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
 python3 tools/e2e.py                   # selaintestit (68 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
@@ -161,7 +161,7 @@ GitHub Actions (`.github/workflows/ci.yml`, "Testit") ajaa saman jokaisessa push
 
 Esikatselu esimerkkidatalla: `node tools/build.mjs` tekee tiedoston `src/esikatselu.html`, joka toimii ilman verkkoa. Osoitteen perään voi lisätä `?demo=rain`, `snow`, `thunder`, `fog` tai `clear` ja ajan, esimerkiksi `&at=2026-10-14T23:30:00%2B03:00`.
 
-Rakenne: `js/headline.js` (etusivun, Tunnit-, Viikko- ja Varmuus-sivujen otsikot), `js/views.js` (sivujen HTML), `js/app.js` (tila, sivut ja päivitys), `js/cube.js` (sivukuutio ja sen kääntö), `js/mapview.js` ja `js/geomap.js` (kartta: Tutka ja Pilvet), `js/blend.js` (mallien yhdistäminen ja sadejaksot), `js/advice.js` (takki, sateenvarjo, liukkaus), `js/meteogram.js` (sääkaavio), `js/sky.js` (animoitu taivas). Chatin oma vastausmoottori: `js/nlu.js`, `js/answer.js` ja `js/gazetteer.js`. Valinnaiset lähteet: `js/sources.js` (varmistus ja odotusajat), `js/nowcast.js` (tutkaennuste), `js/warnings.js` (varoitukset) ja `js/observations.js` (havainnot). Pidempi ennuste: `js/longrange.js`.
+Rakenne: `js/headline.js` (etusivun, Tunnit-, Viikko- ja Varmuus-sivujen otsikot), `js/views.js` (sivujen HTML), `js/app.js` (tila, sivut ja päivitys), `js/cube.js` (sivukuutio ja sen kääntö), `js/mapview.js` ja `js/geomap.js` (kartta: Tutka ja Pilvet), `js/blend.js` (mallien yhdistäminen ja sadejaksot), `js/advice.js` (takki, sateenvarjo, liukkaus), `js/meteogram.js` (sääkaavio), `js/sky.js` (animoitu taivas). Chatin oma vastausmoottori: `js/nlu.js`, `js/answer.js` ja `js/gazetteer.js`. Valinnaiset lähteet: `js/sources.js` (varmistus ja odotusajat), `js/nowcast.js` (tutkaennuste), `js/warnings.js` (varoitukset) ja `js/observations.js` (havainnot). Pidempi ennuste: `js/longrange.js`. Havaintokorjaus: `js/obsfix.js`.
 
 Logo on `js/logo.js`: sama merkki on sovelluksen sisällä ja selaimen välilehdessä (värit auringon mukaan) sekä aloitusnäytön kuvakkeena (päivän värit). Kuvakkeet tehdään komennolla `python3 tools/make-icons.py`.
 
