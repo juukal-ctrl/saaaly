@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.9.3 – Tuntiradan kellonajat radalla
+
+- **Kotisivun tuntiradalla kellonaika on nyt lappuna radan pinnalla** (15, 16, 17…). Tunnit luetaan radan suuntaan, eikä keskirivi enää näytä väärinpäin luettuna "19, 18, 17". Tunnin kohdalla näkyvät kuvake ja lämpötila; ruudunlukija kertoo kellonajan kuten ennenkin.
+
 ## 1.9.2 – Sivujen nimet näkyvät alapalkissa
 
 - **Alapalkin pisteet vaihtuivat sivujen nimiksi.** Neljän nimettömän pisteen tilalla on pilleri, jossa lukee Koti · Tunnit · Viikko · Varmuus, ja valittu sivu on korostettu. Napautusalue on isompi, ja pillerillä on oma huurrettu tausta, joten se erottuu myös sisällön päältä.

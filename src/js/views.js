@@ -286,9 +286,10 @@ function dayAirBits(fc, air, day) {
 // Radan tuntipaikat esirenderöidyssä radassa (412 x 750 -yksikön alue): c = kuvakkeen keskipiste, d = piste radan pinnalla.
 // Paikat on valittu käsin radan ulkokaarteisiin niin, että teksti (vasen yläkulma) ja Kysy-pilleri (alareuna) jäävät vapaiksi.
 const TRACK_START = [290, 170];
+// Kellonaika näkyy lappuna radan pinnalla pisteessä d; oikean reunan tunneilla lappu on siirretty radan sisäreunaan, jottei se peitä kuvaketta.
 const TRACK = [
-  { c: [380, 236], d: [359.5, 238.0] },
-  { c: [380, 330], d: [351.3, 317.2] },
+  { c: [380, 236], d: [347, 238.0] },
+  { c: [380, 330], d: [341, 317.2] },
   { c: [300, 420], d: [283.4, 379.0] },
   { c: [226, 424], d: [224.0, 390.1] },
   { c: [152, 430], d: [142.3, 400.1] },
@@ -296,7 +297,7 @@ const TRACK = [
   { c: [168, 628], d: [172.8, 579.4] },
   { c: [240, 636], d: [250.7, 593.8] },
   { c: [382, 560], d: [331.1, 601.2] },
-  { c: [382, 650], d: [357.1, 654.2] },
+  { c: [382, 650], d: [346, 654.2] },
 ];
 export const TRACK_HOURS = TRACK.length;
 const pct = (v, total) => `${((v / total) * 100).toFixed(2)}%`;
@@ -317,9 +318,10 @@ export function trackHtml({ fc, nowMs, sel, day = 'today' }) {
     const pressed = sel.type === 'hour' && sel.iso === h.t;
     // Ruudunlukijan nimi alkaa näkyvällä tekstillä (WCAG 2.5.3), lisätieto piilotekstinä perässä.
     const extra = `, ${weekday(h.t.slice(0, 10))}, ${SYMBOLS[h.sym]}`;
-    out.push(`<i class="td" style="left:${pct(pt.d[0], 412)};top:${pct(pt.d[1], 750)}"></i>`);
+    // Kellonaika on lappuna radalla, jolloin tunnit luetaan radan suuntaan; painikkeessa sama aika ruudunlukijalle.
+    out.push(`<i class="td" style="left:${pct(pt.d[0], 412)};top:${pct(pt.d[1], 750)}" aria-hidden="true">${hh(h.t)}</i>`);
     out.push(
-      `<button class="th" type="button" style="left:${pct(pt.c[0], 412)};top:${pct(pt.c[1], 750)}" data-act="hour" data-iso="${esc(h.t)}" aria-pressed="${pressed}"><span class="th-ic">${icon3d(h.sym, h.isDay, 0)}</span><b>${esc(fmtTemp(h.temp))}</b> <span>klo ${hh(h.t)}</span><span class="sr-only">${esc(extra)}</span></button>`,
+      `<button class="th" type="button" style="left:${pct(pt.c[0], 412)};top:${pct(pt.c[1], 750)}" data-act="hour" data-iso="${esc(h.t)}" aria-pressed="${pressed}"><span class="th-ic">${icon3d(h.sym, h.isDay, 0)}</span><b>${esc(fmtTemp(h.temp))}</b> <span class="sr-only">klo ${hh(h.t)}</span><span class="sr-only">${esc(extra)}</span></button>`,
     );
   });
   return `<div class="trk-img" aria-hidden="true"></div>${out.join('')}`;
