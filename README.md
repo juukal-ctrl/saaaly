@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.9.2)
+# SääÄly – AI Weather (versio 1.9.3)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DMI, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja ECMWF:n tekoälymalli AIFS), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi, korjaa lähituntien lämpötilaa lähimmän sääaseman havainnolla ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -16,7 +16,7 @@ Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käänn
 
 | Sivu | Mitä siinä on |
 |---|---|
-| **Koti** | Lämpötila, tuntuu kuin, sää, tuuli ja päivän alin ja ylin. Iso otsikko kertoo olennaisen: takki ja mihin asti on kuivaa, tai sateenvarjo ja milloin sade alkaa tai loppuu. Kromiradalla seuraavat 10 tuntia; tunnin napautus näyttää sen tiedot ylhäällä. Varoitukset ja huomiot ovat alapalkin kolmiossa (määrä ja vakavimman väri); napautus avaa listan. Siitepöly, ilmanlaatu ja UV näkyvät pieninä pillereinä otsikon alla vain silloin, kun niillä on merkitystä. |
+| **Koti** | Lämpötila, tuntuu kuin, sää, tuuli ja päivän alin ja ylin. Iso otsikko kertoo olennaisen: takki ja mihin asti on kuivaa, tai sateenvarjo ja milloin sade alkaa tai loppuu. Kromiradalla seuraavat 10 tuntia, kellonaika lappuna radan pinnalla, joten tunnit luetaan radan suuntaan; tunnin napautus näyttää sen tiedot ylhäällä. Varoitukset ja huomiot ovat alapalkin kolmiossa (määrä ja vakavimman väri); napautus avaa listan. Siitepöly, ilmanlaatu ja UV näkyvät pieninä pillereinä otsikon alla vain silloin, kun niillä on merkitystä. |
 | **Tunnit** | **Parhaat ajat** kävelylle, lenkille ja pyöräilylle (napautus kertoo perustelut ja varaukset; viralliset varoitukset ensin). Tuntilista (13 tuntia, "Näytä 48 tuntia"). Rivin napautus avaa tuulen, puuskat, sateen, pilvisyyden, mallien eron, ilmanlaadun, UV:n ja siitepölyn (nyt-rivillä myös lähimmän sääaseman mittauksen). Kaavio-näkymässä sääkaavio 24 h / 48 h / 7 vrk. Kun sade on lähellä, tutkan sadekäyrä näyttää seuraavat 2 tuntia. |
 | **Viikko** | Seitsemän päivää, viikon suunta ja sadepäivät otsikossa, viikonlopun yhteenveto. Päivän napautus avaa sen tunnit ja kertoo tarvittaessa siitepölyn ja UV:n. Alla päivät 8–16 parviennusteista vaihteluvälin ja sateen todennäköisyyden kanssa sekä pitkä ennuste viikoille 3–5: tavallista lämpimämpää vai kylmempää, sademäärä ja lumen mahdollisuus. |
 | **Varmuus** | Ovatko säämallit samaa mieltä tänään ja huomenna. Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. **SääÄlyn osuvuus**: kuinka hyvin ennusteet ovat osuneet sääasemien havaintoihin (näkyy, kun vertailudataa on kaksi viikkoa). Lisäksi mallivertailu ja lähimmän sääaseman havainto. |
