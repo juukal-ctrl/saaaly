@@ -55,6 +55,13 @@ export const SOURCE_INFO = {
     license: 'CC BY 4.0',
     note: 'Ilmanlaatuindeksi, siitepöly (leppä, koivu, heinät, pujo, tuoksukki; vain Euroopassa kasvukaudella) ja UV-indeksin varalähde. Mallilaskelma, ei mittaus. Haetaan tunnin välein.',
   },
+  longrange: {
+    name: 'Pidempi ennuste (päivät 8–16, viikot 3–5)',
+    provider: 'Open-Meteo: ECMWF- ja GFS-parviennusteet, ERA5-arkisto',
+    url: 'https://open-meteo.com/en/docs/ensemble-api',
+    license: 'CC BY 4.0',
+    note: 'Parviennusteiden kymmenet vaihtoehtoiset ajot antavat todennäköisimmän lämpötilan, vaihteluvälin ja sateen todennäköisyyden. Viikkoja 3–5 verrataan saman paikan kymmenen edellisen vuoden säähän samoina päivinä. Haetaan vain Viikko-sivulla, enintään kuuden tunnin välein.',
+  },
 };
 
 const WAIT_MIN = [15, 60, 360, 1440];

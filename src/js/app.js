@@ -12,6 +12,7 @@ import { createBackdrop } from './backdrop.js';
 import { logoPalette, logoSvg, logoDataUrl } from './logo.js';
 import { nextViewport, MIN_TOP_PX } from './viewport.js';
 import { RANGES as MG_RANGES } from './meteogram.js';
+import { fetchLongRange, longView } from './longrange.js';
 import { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } from './ai.js';
 import { answerQuestion } from './answer.js';
 import { verdict } from './advice.js';
@@ -29,7 +30,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -90,6 +91,7 @@ const el = {
 
 const savedRefresh = store.num('refreshMin', 10);
 const state = {
+  long: { key: '', data: null, state: 'idle', at: 0 }, // pidempi ennuste (js/longrange.js), haetaan vain Viikko-sivulla
   place: null,
   results: null,
   fc: null,
@@ -606,13 +608,42 @@ function renderHours(now = nowMs()) {
   if (chart) renderMeteo(now);
 }
 
+const longKey = (today) => (state.place ? `${state.place.lat.toFixed(2)},${state.place.lon.toFixed(2)},${today}` : '');
+
+/** Hakee pidemmän ennusteen, kun Viikko-sivu on näkyvissä. Onnistunut haku pysyy voimassa 6 h, epäonnistunut yritetään uudelleen aikaisintaan minuutin päästä. */
+async function ensureLong(now = nowMs()) {
+  const { fc, place } = state;
+  if (!fc || !place) return;
+  const today = localNow(now, fc.tz).date;
+  const key = longKey(today);
+  const L = state.long;
+  if (L.key === key && (L.state === 'loading' || (L.state === 'ok' && now - L.at < 6 * 3600e3) || (L.state === 'error' && now - L.at < 60e3))) return;
+  state.long = { key, data: L.key === key ? L.data : null, state: 'loading', at: now };
+  queueMicrotask(() => renderWeek());
+  try {
+    const data = await fetchLongRange(place.lat, place.lon, today, { fetchFn, now: Date.now(), cache: !DEMO });
+    if (state.long.key !== key) return;
+    state.long = { key, data, state: 'ok', at: nowMs() };
+  } catch (e) {
+    if (state.long.key !== key) return;
+    console.warn('Pidempi ennuste:', e?.message || e);
+    state.long = { key, data: state.long.data, state: state.long.data ? 'ok' : 'error', at: nowMs() };
+  }
+  renderWeek();
+}
+
 /** Viikko-sivu. Avatun päivän tuntinauha aloittaa aamusta (tänään nykyhetkestä). */
 function renderWeek(now = nowMs()) {
   const { fc } = state;
   if (!fc) return;
   if (state.dayOpen && !fc.days.slice(0, 7).some((d) => d.date === state.dayOpen)) state.dayOpen = null;
   const dayLeft = $('.dstrip', el.daily)?.scrollLeft || 0;
-  if (patch('daily', el.daily, weekPageHtml({ fc, nowMs: now, open: state.dayOpen, air: currentAir(now) }))) {
+  const today = localNow(now, fc.tz).date;
+  const lk = longKey(today);
+  const long = state.long.key === lk && state.long.data ? longView(state.long.data, today, fc.days[Math.min(6, fc.days.length - 1)].date) : null;
+  const longState = state.long.key === lk ? state.long.state : 'idle';
+  if (state.page === 2) ensureLong(now);
+  if (patch('daily', el.daily, weekPageHtml({ fc, nowMs: now, open: state.dayOpen, air: currentAir(now), long, longState }))) {
     const ds = $('.dstrip', el.daily);
     if (ds) {
       if (dayLeft && ds.dataset.date === state.dayScrolled) ds.scrollLeft = dayLeft;
@@ -647,6 +678,7 @@ function onPageChange(i) {
   if (i === state.page) return;
   const prev = state.page;
   state.page = i;
+  if (i === 2) ensureLong();
   if (prev === 0 && i > 0 && !pageEntry && !state.sheet) {
     try {
       history.pushState({ saaalyPage: true }, '');

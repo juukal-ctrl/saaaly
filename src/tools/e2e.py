@@ -90,7 +90,7 @@ def gemini_route(route):
 def other_route(route):
     route.fulfill(status=403, headers=CORS, body='{"error":{"message":"estetty testissä"}}')
 
-DATA_RX = re.compile(r'https://(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|air-quality-api\.open-meteo\.com|api\.bigdatacloud\.net|api\.met\.no|raw\.githubusercontent\.com|opendata\.fmi\.fi|openwms\.fmi\.fi|api\.rainviewer\.com)/')
+DATA_RX = re.compile(r'https://(api\.open-meteo\.com|geocoding-api\.open-meteo\.com|air-quality-api\.open-meteo\.com|ensemble-api\.open-meteo\.com|archive-api\.open-meteo\.com|api\.bigdatacloud\.net|api\.met\.no|raw\.githubusercontent\.com|opendata\.fmi\.fi|openwms\.fmi\.fi|api\.rainviewer\.com)/')
 TILE_RX = re.compile(r'https://tilecache\.rainviewer\.com/')
 tile_log = []
 
@@ -238,10 +238,22 @@ with sync_playwright() as pw:
         page.click('[data-act=hours-more]')
         expect(page.locator('#strip .hv')).to_have_count(48)
         page.click('[data-act=hours-more]')
+        assert not [u for u in net_log if 'ensemble-api' in u or 'archive-api' in u], 'pitkä ennuste haettiin ennen Viikko-sivua'
         goto_page(page, 2)
-        expect(page.locator('#daily .wd')).to_have_count(7)
+        expect(page.locator('#daily .wd:not(.lr)')).to_have_count(7)
+        # Pidempi ennuste: päivät 8–16 parvista ja viikot 3–5 normaaliin verrattuna
+        expect(page.locator('#daily .wd.lr')).to_have_count(9, timeout=8000)
+        expect(page.locator('#daily .lr-week')).to_have_count(3)
+        expect(page.locator('#daily .lr-week').first).to_contain_text('Tavallista')
+        expect(page.locator('#daily .lr-src')).to_contain_text('GFS-parvi')
+        ens = [u for u in net_log if 'ensemble-api' in u]
+        assert len(ens) == 2 and any('forecast_days=35' in u for u in ens), f'parvihaut väärin: {ens}'
+        assert len([u for u in net_log if 'archive-api' in u]) == 10, 'normaalit: 10 vuoden haku puuttuu'
         goto_page(page, 0)
-    check('Tunnit (13 tai 48 h) ja Viikko (7 pv) omilla sivuillaan', t_hourly)
+        goto_page(page, 2)
+        assert len([u for u in net_log if 'ensemble-api' in u]) == 2, 'pitkä ennuste haettiin uudelleen'
+        goto_page(page, 0)
+    check('Tunnit (13 tai 48 h), Viikko (7 pv) ja pidempi ennuste (päivät 8–16, viikot 3–5) vasta Viikko-sivulla', t_hourly)
 
     def t_meteo():
         goto_page(page, 1)

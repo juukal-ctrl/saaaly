@@ -1,5 +1,11 @@
 # Muutosloki
 
+## 1.8.0 – Ennuste 16 päivään ja pitkä ennuste viikoille 3–5
+
+- **Päivät 8–16.** Viikko-sivun seitsemän päivän alle tulee yhdeksän päivää lisää. Ne lasketaan ECMWF:n (51 ajoa) ja GFS:n (31 ajoa) parviennusteista: kapseli on todennäköisin alin ja ylin lämpötila, haalea nauha väli, jolle sää osuu 8 kertaa 10:stä, ja oikealla sateen tai lumen todennäköisyys. Sääsymboli näytetään vain, kun sade on todennäköistä, koska näin kaukana pilvisyyttä ei pysty ennustamaan.
+- **Pitkä ennuste viikoille 3–5.** Kortit kertovat jokaisesta viikosta suunnan, esimerkiksi "Tavallista kylmempää 80 % todennäköisyydellä, noin −2,5°", sekä keskilämpötilan, sademäärän ja lumisateen mahdollisuuden. Vertailukohtana on saman paikan kymmenen edellisen vuoden sää samoina päivinä (ERA5-arkisto).
+- Haku tehdään vasta, kun avaat Viikko-sivun, ja tulos pysyy voimassa kuusi tuntia (vertailusää kuukauden), joten sovelluksen avautuminen ei hidastu. Jos parviennuste ei vastaa, seitsemän päivän ennuste toimii kuten ennenkin.
+
 ## 1.7.1 – Gemini vaihtaa varamalliin, kun malli on ruuhkautunut
 
 - **Gemini ei jää jumiin ruuhkautuneeseen malliin.** Uusimmat Gemini-mallit (esim. gemini-3.8-flash) vastaavat ajoittain Googlen päässä palvelinvirheellä tai ilmoituksella, että malli on ylikuormittunut. Aiemmin chat ja selitykset putosivat silloin sovelluksen omaan laskentaan. Nyt sovellus kokeilee automaattisesti enintään kahta muuta Flash-mallia (ensin gemini-flash-latest) vaihtamatta asetusta, joten valittu malli on taas käytössä heti, kun se vastaa.

@@ -3,6 +3,7 @@
 
 import { escapeHtml as esc, fmtTemp, fmtNum, fmtMm, fmtAmount, fmtAmountShort, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } from './util.js';
 import { SYMBOLS, nowPosition, snapshot, modelRows, describeNow, describeDay, describeHour, popText } from './blend.js';
+import { weekTrend } from './longrange.js';
 import { homeHeadline, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, tomorrowHero, tomorrowWindow } from './headline.js';
 import { icon, icon3d } from './icons.js';
 import { meteogram, RANGES } from './meteogram.js';
@@ -536,12 +537,13 @@ function dayHoursHtml({ fc, nowMs, day, air = null }) {
 }
 
 /** Viikko-sivu: otsikko, viikonloppu, ja päivät kromikapseleina yhteisellä lämpöasteikolla. Päivän napautus avaa sen tunnit. */
-export function weekPageHtml({ fc, nowMs, open = null, air = null }) {
+export function weekPageHtml({ fc, nowMs, open = null, air = null, long = null, longState = 'idle' }) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
   const today = local.date;
   const days = fc.days.slice(0, 7);
-  const lo = Math.min(...days.map((d) => d.tmin));
-  const hi = Math.max(...days.map((d) => d.tmax));
+  const ld = long?.days || [];
+  const lo = Math.min(...days.map((d) => d.tmin), ...ld.map((d) => d.tmin.mid));
+  const hi = Math.max(...days.map((d) => d.tmax), ...ld.map((d) => d.tmax.mid));
   const span = hi - lo || 1;
   const pos = (t) => ((t - lo) / span) * 100;
   const nowT = snapshot(fc, idx, frac).temp;
@@ -566,7 +568,53 @@ export function weekPageHtml({ fc, nowMs, open = null, air = null }) {
   const [w1, w2] = weekHeadline(days, today);
   const we = weekendLine(days, today);
   return `<p class="kick">Seuraavat ${days.length} päivää</p><h2 class="hl"><b>${esc(w1)}</b> <span>${esc(w2)}</span></h2>
-    ${we ? `<p class="wk-sub">${esc(we)}</p>` : ''}<p class="hint">Napauta päivää, niin näet sen tunnit.</p><div class="wds">${rows.join('')}</div>`;
+    ${we ? `<p class="wk-sub">${esc(we)}</p>` : ''}<p class="hint">Napauta päivää, niin näet sen tunnit.</p><div class="wds">${rows.join('')}</div>
+    ${longDaysHtml({ days: ld, pos, state: longState })}${longWeeksHtml(long, longState)}`;
+}
+
+const pct10 = (p) => `${Math.round(p * 10) * 10} %`;
+
+/** Päivät 8–16: parviennusteen mediaani kapselina ja 10–90 %:n vaihteluväli haaleana nauhana. Ei tunteja eikä säätä kuvakkeena, vain sateen todennäköisyys. */
+function longDaysHtml({ days, pos, state }) {
+  if (!days.length) {
+    if (state === 'loading') return '<p class="lr-note" role="status">Haetaan pidempää ennustetta…</p>';
+    if (state === 'error') return '<p class="lr-note">Pidempi ennuste ei juuri nyt vastannut. Yritetään uudelleen, kun palaat tälle sivulle.</p>';
+    return '';
+  }
+  const clampP = (x) => Math.max(0, Math.min(100, x));
+  const rows = days.map((d) => {
+    const left = clampP(pos(d.tmin.mid));
+    const width = Math.max(0, clampP(pos(d.tmax.mid)) - left);
+    const bl = clampP(pos(d.tmin.lo));
+    const bw = Math.max(0, clampP(pos(d.tmax.hi)) - bl);
+    const snowy = d.pSnow != null && d.pSnow >= 0.3 && d.pSnow >= (d.pWet ?? 0) * 0.5;
+    const wet = d.pWet != null && d.pWet >= 0.2 ? pct10(d.pWet) : '';
+    const sym = d.pWet >= 0.5 ? (snowy ? 'snow' : d.tmax.mid <= 2 ? 'sleet' : 'rain') : null;
+    const label = `, alin noin ${fmtTemp(d.tmin.mid)} (${fmtTemp(d.tmin.lo)}…${fmtTemp(d.tmin.hi)}), ylin noin ${fmtTemp(d.tmax.mid)} (${fmtTemp(d.tmax.lo)}…${fmtTemp(d.tmax.hi)})${wet ? `, ${snowy ? 'lumisateen' : 'sateen'} todennäköisyys ${pct10(d.pWet)}` : ''}`;
+    return `<div class="wd lr" role="listitem"><span class="wd-n"><b>${esc(cap(weekday(d.date)))}</b> <small>${esc(fmtDM(d.date))}</small></span>${sym ? icon3d(sym, true, 0) : '<span class="lr-ico" aria-hidden="true"></span>'}<span class="sr-only">${esc(label)}</span>
+      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi">${esc(fmtTemp(d.tmax.mid))}</em></span></span>
+      <span class="wd-x" aria-hidden="true">${wet ? `<span class="lr-k">${snowy ? 'lunta' : 'sade'}</span><span>${esc(wet)}</span>` : ''}</span></div>`;
+  });
+  return `<h3 class="lr-h">Päivät 8–${7 + days.length} <span>epävarmempi</span></h3>
+    <p class="lr-sub">Kapseli on todennäköisin lämpötila, haalea nauha väli, jolle sää osuu 8 kertaa 10:stä.</p><div class="wds" role="list">${rows.join('')}</div>`;
+}
+
+/** Viikot 3–5: keskilämpötila ja sademäärä vaihteluväleineen sekä suunta viime vuosien tavalliseen säähän verrattuna. */
+function longWeeksHtml(long, state) {
+  const weeks = long?.weeks || [];
+  if (!weeks.length) return state === 'ok' && long ? '<p class="lr-note">Viikkojen 3–5 suuntaa ei saatu.</p>' : '';
+  const t = (x) => fmtTemp(x);
+  const cards = weeks.map((w) => {
+    const tr = weekTrend(w);
+    const rain = w.precip ? `Sadetta noin ${fmtNum(w.precip.mid, w.precip.mid < 10 ? 1 : 0)} mm (${fmtNum(w.precip.lo, 0)}–${fmtNum(w.precip.hi, 0)} mm)${w.normal?.precip != null ? `, tavallisesti ${fmtNum(w.normal.precip, 0)} mm` : ''}.` : '';
+    const snow = w.pSnow != null && w.pSnow >= 0.2 ? ` Lumisateen mahdollisuus ${pct10(w.pSnow)}.` : '';
+    return `<article class="lr-week ${tr ? tr.cls : ''}"><p class="lr-wk">Viikko ${w.k} · ${esc(fmtDM(w.from))}–${esc(fmtDM(w.to))}</p>
+      ${tr ? `<p class="lr-tr"><b>${esc(tr.text)}</b> <span>${esc(tr.sub)}</span></p>` : ''}
+      <p class="lr-t">Keskilämpötila noin <b>${esc(t(w.t.mid))}</b> <span>(${esc(t(w.t.lo))}…${esc(t(w.t.hi))})</span>${w.normal ? `, tavallisesti ${esc(t(w.normal.t))}` : ''}</p>
+      <p class="lr-p">${esc(rain + snow)}</p></article>`;
+  });
+  const src = `${long.src.join(' ja ')}.${long.normalYears ? ` Tavallinen sää: ${long.normalYears} edellisen vuoden keskiarvo samoilta päiviltä (ERA5).` : ''} Näin pitkällä yksittäisen päivän sää ei ole ennustettavissa, mutta suunta usein on.`;
+  return `<h3 class="lr-h">Pitkä ennuste <span>viikot 3–5</span></h3><div class="lr-weeks">${cards.join('')}</div><p class="lr-src">${esc(src)}</p>`;
 }
 
 // ---------- Varmuus ----------

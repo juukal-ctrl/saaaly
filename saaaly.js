@@ -3280,6 +3280,13 @@ const SOURCE_INFO = {
     license: 'CC BY 4.0',
     note: 'Ilmanlaatuindeksi, siitepöly (leppä, koivu, heinät, pujo, tuoksukki; vain Euroopassa kasvukaudella) ja UV-indeksin varalähde. Mallilaskelma, ei mittaus. Haetaan tunnin välein.',
   },
+  longrange: {
+    name: 'Pidempi ennuste (päivät 8–16, viikot 3–5)',
+    provider: 'Open-Meteo: ECMWF- ja GFS-parviennusteet, ERA5-arkisto',
+    url: 'https://open-meteo.com/en/docs/ensemble-api',
+    license: 'CC BY 4.0',
+    note: 'Parviennusteiden kymmenet vaihtoehtoiset ajot antavat todennäköisimmän lämpötilan, vaihteluvälin ja sateen todennäköisyyden. Viikkoja 3–5 verrataan saman paikan kymmenen edellisen vuoden säähän samoina päivinä. Haetaan vain Viikko-sivulla, enintään kuuden tunnin välein.',
+  },
 };
 
 const WAIT_MIN = [15, 60, 360, 1440];
@@ -3382,6 +3389,275 @@ async function timedRequest(fetchFn, url, init, { timeoutMs = 8000, signal = nul
   }
 }
 return { SOURCE_INFO, memoryStorage, createGuard, runSource, sourceLine, timedRequest };
+})();
+
+// ---- longrange.js ----
+__m['longrange'] = (() => {
+// longrange.js: pidempi ennuste parviennusteista (ensemble). Päivät 8–16 päivä kerrallaan vaihteluvälin kanssa,
+// viikot 3–5 suuntana verrattuna viime vuosien tavalliseen säähän. Haetaan vain Viikko-sivulla, ja tulos pidetään
+// muistissa useamman tunnin, koska parviennusteet päivittyvät harvoin ja kutsut ovat raskaita.
+
+const { store, defaultFetch, addDays } = __m['util'];
+const { timedRequest } = __m['sources'];
+
+const ENS_BASE = 'https://ensemble-api.open-meteo.com/v1/ensemble';
+const ARCHIVE_BASE = 'https://archive-api.open-meteo.com/v1/archive';
+
+/** Parvet: ids kokeillaan järjestyksessä (seuraava vain, jos edellinen hylätään virheellisenä). */
+const ENSEMBLES = [
+  { key: 'ecmwf', ids: ['ecmwf_ifs025'], label: 'ECMWF-parvi', days: 15 },
+  { key: 'gfs', ids: ['gfs05', 'ncep_gefs05'], label: 'GFS-parvi', days: 35 },
+];
+const VARS_FULL = ['temperature_2m_max', 'temperature_2m_min', 'temperature_2m_mean', 'precipitation_sum', 'snowfall_sum'];
+const VARS_MIN = ['temperature_2m_max', 'temperature_2m_min', 'precipitation_sum'];
+const LONG_DAYS = 16; // viikkolista ulottuu tähän asti
+const LONG_WEEKS = [3, 4, 5];
+const NORMAL_YEARS = 10;
+const ENS_TTL = 6 * 3600e3;
+const NORMAL_TTL = 30 * 86400e3;
+
+function ensUrl(lat, lon, id, days, vars = VARS_FULL) {
+  const q = new URLSearchParams({ latitude: Number(lat).toFixed(2), longitude: Number(lon).toFixed(2), models: id, daily: vars.join(','), timezone: 'auto', forecast_days: String(days) });
+  return `${ENS_BASE}?${q}`;
+}
+
+function archiveUrl(lat, lon, start, end) {
+  const q = new URLSearchParams({ latitude: Number(lat).toFixed(2), longitude: Number(lon).toFixed(2), start_date: start, end_date: end, daily: 'temperature_2m_mean,precipitation_sum', timezone: 'auto' });
+  return `${ARCHIVE_BASE}?${q}`;
+}
+
+/**
+ * Parviennusteen päivädata jäsenittäin: { dates, v: { tmax: [jäsen][päivä], ... } }.
+ * Avaimet ovat muotoa "temperature_2m_max" (kontrolliajo) ja "temperature_2m_max_member01".
+ */
+function parseEnsemble(json) {
+  const d = json?.daily;
+  if (!d || !Array.isArray(d.time)) return null;
+  const pick = (base) => Object.keys(d).filter((k) => k === base || k.startsWith(base + '_member')).sort().map((k) => d[k]);
+  const v = { tmax: pick('temperature_2m_max'), tmin: pick('temperature_2m_min'), tmean: pick('temperature_2m_mean'), precip: pick('precipitation_sum'), snow: pick('snowfall_sum') };
+  if (!v.tmax.length || !v.tmin.length) return null;
+  if (!v.tmean.length) v.tmean = v.tmax.map((row, m) => row.map((x, i) => (x == null || v.tmin[m]?.[i] == null ? null : (x + v.tmin[m][i]) / 2)));
+  return { dates: d.time.map(String), v };
+}
+
+/** Kvantiili järjestetystä taulukosta (lineaarinen interpolointi). */
+function quantile(sorted, p) {
+  if (!sorted.length) return null;
+  const i = (sorted.length - 1) * p;
+  const a = Math.floor(i);
+  const b = Math.min(sorted.length - 1, a + 1);
+  return sorted[a] + (sorted[b] - sorted[a]) * (i - a);
+}
+
+const band = (vals) => {
+  const s = vals.filter((x) => x != null && Number.isFinite(x)).sort((a, b) => a - b);
+  return s.length ? { lo: quantile(s, 0.1), mid: quantile(s, 0.5), hi: quantile(s, 0.9), n: s.length } : null;
+};
+const share = (vals, test) => {
+  const ok = vals.filter((x) => x != null && Number.isFinite(x));
+  return ok.length ? ok.filter(test).length / ok.length : null;
+};
+
+/** Yhden päivän jäsenarvot kaikista parvista (parvet yhdistetään: jokainen jäsen on yksi mahdollinen sää). */
+function membersOn(sets, date, key) {
+  const out = [];
+  for (const s of sets) {
+    const i = s.dates.indexOf(date);
+    if (i < 0) continue;
+    for (const row of s.v[key] || []) if (row[i] != null) out.push(row[i]);
+  }
+  return out;
+}
+
+/** Päivät from..to (mukaan lukien): ylimmän ja alimman vaihteluväli (10–90 %), sademäärän mediaani ja todennäköisyydet. */
+function longDays(sets, from, to) {
+  const days = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const tmax = band(membersOn(sets, date, 'tmax'));
+    const tmin = band(membersOn(sets, date, 'tmin'));
+    if (!tmax || !tmin) break;
+    const pr = membersOn(sets, date, 'precip');
+    const sn = membersOn(sets, date, 'snow');
+    days.push({
+      date,
+      n: Math.min(tmax.n, tmin.n),
+      tmax,
+      tmin,
+      precip: band(pr)?.mid ?? null,
+      pWet: share(pr, (x) => x >= 1),
+      pSnow: sn.length ? share(sn, (x) => x >= 1) : null,
+    });
+  }
+  return days;
+}
+
+/** Viikko jäsenittäin: keskilämpötila, sadesumma ja lumisumma. Jäsen jätetään pois, jos siltä puuttuu päivä. */
+function weekMembers(set, dates) {
+  const idx = dates.map((d) => set.dates.indexOf(d));
+  if (idx.some((i) => i < 0)) return [];
+  return set.v.tmean.map((row, m) => {
+    const t = idx.map((i) => row[i]);
+    if (t.some((x) => x == null)) return null;
+    const sum = (key) => {
+      const r = set.v[key]?.[m];
+      if (!r) return null;
+      const xs = idx.map((i) => r[i]);
+      return xs.some((x) => x == null) ? null : xs.reduce((a, b) => a + b, 0);
+    };
+    return { t: t.reduce((a, b) => a + b, 0) / t.length, precip: sum('precip'), snow: sum('snow') };
+  }).filter(Boolean);
+}
+
+/** Viikot k (3 = päivät 15–21 tänään mukaan luettuna) pisimmästä parvesta, normaaliin verrattuna, kun se on tiedossa. */
+function longWeeks(sets, today, normals = null, weeks = LONG_WEEKS) {
+  const set = [...sets].sort((a, b) => b.dates.length - a.dates.length)[0];
+  if (!set) return [];
+  const out = [];
+  for (const k of weeks) {
+    const from = addDays(today, 7 * (k - 1));
+    const dates = Array.from({ length: 7 }, (_, i) => addDays(from, i));
+    const mem = weekMembers(set, dates);
+    if (mem.length < 5) continue;
+    const t = band(mem.map((m) => m.t));
+    const precip = band(mem.map((m) => m.precip));
+    const snowVals = mem.map((m) => m.snow).filter((x) => x != null);
+    const nrm = normals?.weeks?.[k] ?? null;
+    out.push({
+      k,
+      from,
+      to: dates[6],
+      n: mem.length,
+      t,
+      precip,
+      pSnow: snowVals.length ? share(snowVals, (x) => x >= 2) : null,
+      normal: nrm,
+      pWarm: nrm ? share(mem.map((m) => m.t), (x) => x > nrm.t) : null,
+    });
+  }
+  return out;
+}
+
+/** Normaali viikoittain viime vuosien arkistosta: { weeks: { 3: { t, precip }, ... }, years }. */
+function normalsFrom(yearsData, weeks = LONG_WEEKS) {
+  const acc = Object.fromEntries(weeks.map((k) => [k, { t: [], precip: [] }]));
+  for (const y of yearsData) {
+    const d = y?.daily;
+    if (!d?.time?.length) continue;
+    for (const k of weeks) {
+      const a = (k - weeks[0]) * 7;
+      const tt = d.temperature_2m_mean?.slice(a, a + 7) || [];
+      const pp = d.precipitation_sum?.slice(a, a + 7) || [];
+      if (tt.length === 7 && tt.every((x) => x != null)) acc[k].t.push(tt.reduce((s, x) => s + x, 0) / 7);
+      if (pp.length === 7 && pp.every((x) => x != null)) acc[k].precip.push(pp.reduce((s, x) => s + x, 0));
+    }
+  }
+  const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
+  const out = {};
+  let years = 0;
+  for (const k of weeks) {
+    if (acc[k].t.length < 3) continue;
+    out[k] = { t: mean(acc[k].t), precip: mean(acc[k].precip) };
+    years = Math.max(years, acc[k].t.length);
+  }
+  return Object.keys(out).length ? { weeks: out, years } : null;
+}
+
+/** Arkistojaksot: viikkojen 3–5 kalenteripäivät edellisinä vuosina (karkauspäivä siirtyy 28.2.:aan). */
+function normalSpans(today, { years = NORMAL_YEARS, weeks = LONG_WEEKS } = {}) {
+  const start = addDays(today, 7 * (weeks[0] - 1));
+  const len = 7 * weeks.length - 1;
+  const y0 = +today.slice(0, 4);
+  const spans = [];
+  for (let y = y0 - 1; y >= y0 - years; y--) {
+    const yy = y + (+start.slice(0, 4) - y0);
+    const md = start.slice(5) === '02-29' && new Date(Date.UTC(yy, 1, 29)).getUTCMonth() !== 1 ? '02-28' : start.slice(5);
+    const s = `${yy}-${md}`;
+    spans.push([s, addDays(s, len)]);
+  }
+  return spans;
+}
+
+// ---------- Haku ----------
+
+const okJson = async (res, label) => {
+  const text = await res.text();
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* ei JSON */
+  }
+  if (!res.ok) throw Object.assign(new Error(`${label}: ${body?.reason || res.status}`), { status: res.status });
+  return body;
+};
+
+/** Yksi parvi: kokeilee tunnisteita ja muuttujajoukkoja, kunnes palvelu hyväksyy pyynnön (400 = ei tuettu). */
+async function fetchEnsemble(ens, lat, lon, { fetchFn = defaultFetch, signal = null, timeoutMs = 20000 } = {}) {
+  let last = null;
+  for (const id of ens.ids) {
+    for (const vars of [VARS_FULL, VARS_MIN]) {
+      try {
+        const json = await timedRequest(fetchFn, ensUrl(lat, lon, id, ens.days, vars), { headers: { Accept: 'application/json' } }, { timeoutMs, signal, label: ens.label }, (r) => okJson(r, ens.label));
+        const set = parseEnsemble(json);
+        if (!set) throw new Error(`${ens.label}: tyhjä vastaus`);
+        return { ...set, key: ens.key, label: ens.label, members: set.v.tmax.length };
+      } catch (e) {
+        last = e;
+        if (e.status !== 400) throw e;
+      }
+    }
+  }
+  throw last;
+}
+
+const posKey = (lat, lon, step) => `${(Math.round(lat / step) * step).toFixed(2)},${(Math.round(lon / step) * step).toFixed(2)}`;
+
+/**
+ * Hakee parvet (ja normaalit, jos niitä ei ole muistissa). Palauttaa { sets, normals, fetchedAt }.
+ * Muisti: parvet 6 h (~10 km:n ruudussa), normaalit 30 vrk (~25 km:n ruudussa, sama alkupäivä).
+ */
+async function fetchLongRange(lat, lon, today, { fetchFn = defaultFetch, signal = null, now = Date.now(), cache = true } = {}) {
+  const eKey = `long.${posKey(lat, lon, 0.1)}`;
+  const nKey = `normals.${posKey(lat, lon, 0.25)}.${today.slice(5)}`;
+  const cachedE = cache ? store.get(eKey) : null;
+  let sets = cachedE && now - cachedE.at < ENS_TTL && cachedE.today === today ? cachedE.sets : null;
+  let fetchedAt = sets ? cachedE.at : now;
+  if (!sets) {
+    const got = await Promise.allSettled(ENSEMBLES.map((e) => fetchEnsemble(e, lat, lon, { fetchFn, signal })));
+    sets = got.filter((g) => g.status === 'fulfilled').map((g) => g.value);
+    if (!sets.length) throw got[0].reason || new Error('Pitkää ennustetta ei saatu');
+    if (cache) store.set(eKey, { at: now, today, sets });
+  }
+  const cachedN = cache ? store.get(nKey) : null;
+  let normals = cachedN && now - cachedN.at < NORMAL_TTL ? cachedN.normals : null;
+  if (!normals) {
+    const spans = normalSpans(today);
+    const got = await Promise.allSettled(spans.map(([s, e]) => timedRequest(fetchFn, archiveUrl(lat, lon, s, e), { headers: { Accept: 'application/json' } }, { timeoutMs: 15000, signal, label: 'Normaali' }, (r) => okJson(r, 'Normaali'))));
+    normals = normalsFrom(got.filter((g) => g.status === 'fulfilled').map((g) => g.value));
+    if (normals && cache) store.set(nKey, { at: now, normals });
+  }
+  return { sets, normals, fetchedAt };
+}
+
+/** Valmis näkymädata: päivät 8–16 ja viikot 3–5. today = paikallinen päivä, lastShown = viimeinen tavallisen listan päivä. */
+function longView(data, today, lastShown) {
+  if (!data?.sets?.length) return null;
+  const days = longDays(data.sets, addDays(lastShown, 1), addDays(today, LONG_DAYS - 1));
+  const weeks = longWeeks(data.sets, today, data.normals);
+  const src = data.sets.map((s) => `${s.label} (${s.members} jäsentä, ${s.dates.length} vrk)`);
+  return { days, weeks, src, normalYears: data.normals?.years || 0, fetchedAt: data.fetchedAt };
+}
+
+/** Lyhyt kuvaus viikosta normaaliin verrattuna. */
+function weekTrend(w) {
+  if (!w.normal || w.pWarm == null) return null;
+  const d = w.t.mid - w.normal.t;
+  const pct = (p) => `${Math.round(p * 10) * 10} %`;
+  if (w.pWarm >= 0.7) return { cls: 'warm', text: 'Tavallista lämpimämpää', sub: `${pct(w.pWarm)} todennäköisyydellä, noin ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')}°` };
+  if (w.pWarm <= 0.3) return { cls: 'cold', text: 'Tavallista kylmempää', sub: `${pct(1 - w.pWarm)} todennäköisyydellä, noin ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')}°` };
+  return { cls: 'even', text: 'Lähellä tavallista', sub: 'ei selvää suuntaa lämpimämpään tai kylmempään' };
+}
+return { ENS_BASE, ARCHIVE_BASE, ENSEMBLES, LONG_DAYS, LONG_WEEKS, NORMAL_YEARS, ensUrl, archiveUrl, parseEnsemble, quantile, longDays, longWeeks, normalsFrom, normalSpans, fetchEnsemble, fetchLongRange, longView, weekTrend };
 })();
 
 // ---- airquality.js ----
@@ -10200,6 +10476,53 @@ function syntheticObsSeries({ fmisids, startMs, endMs, scenario = 'mixed', nowMs
   return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection timeStamp="${iso(nowMs)}" numberMatched="${members.length}" numberReturned="${members.length}" ${ns}>${members.join('')}</wfs:FeatureCollection>`;
 }
 
+// ---------- Pitkä ennuste (parvi) ja arkisto ----------
+
+const dateAdd = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
+
+/** Parviennuste päivittäin: jäsenet hajaantuvat ajan myötä, lämpötila hieman tavallista kylmempää (näkyy suuntana). */
+function syntheticEnsemble({ lat, lon, modelId, nowMs, days = 35, scenario = 'mixed', vars = [] }) {
+  const today = localNow(nowMs, 'Europe/Helsinki').date;
+  const members = modelId.startsWith('ecmwf') ? 51 : 31;
+  const base = (SCENARIOS[scenario]?.temp ?? 8) - 1.5;
+  const wet = scenario === 'clear' ? 0.15 : scenario === 'rain' || scenario === 'snow' ? 0.65 : 0.4;
+  const time = Array.from({ length: days }, (_, i) => dateAdd(today, i));
+  const daily = { time };
+  for (let m = 0; m < members; m++) {
+    const r = rng(hashStr(`${modelId}:${m}:${lat.toFixed(1)}:${lon.toFixed(1)}`));
+    let drift = 0;
+    const tx = [], tn = [], tm = [], pr = [], sn = [];
+    for (let i = 0; i < days; i++) {
+      drift += (r() - 0.5) * (0.6 + i * 0.12);
+      const mean = base - i * 0.05 + drift + Math.sin((i + m) / 3) * 0.8;
+      const amp = 2.5 + r() * 2;
+      const p = r() < wet ? Math.round(r() * r() * 12 * 10) / 10 : 0;
+      tx.push(+(mean + amp).toFixed(1));
+      tn.push(+(mean - amp).toFixed(1));
+      tm.push(+mean.toFixed(1));
+      pr.push(p);
+      sn.push(mean < 0.5 ? +(p * 0.7).toFixed(1) : 0);
+    }
+    const sfx = m === 0 ? '' : `_member${String(m).padStart(2, '0')}`;
+    const all = { temperature_2m_max: tx, temperature_2m_min: tn, temperature_2m_mean: tm, precipitation_sum: pr, snowfall_sum: sn };
+    for (const v of vars) if (all[v]) daily[v + sfx] = all[v];
+  }
+  return { latitude: lat, longitude: lon, timezone: 'Europe/Helsinki', daily };
+}
+
+/** Arkistodata (ERA5:n muoto) normaalien laskemiseen. */
+function syntheticArchive({ lat, lon, start, end, scenario = 'mixed' }) {
+  const time = [];
+  for (let d = start; d <= end; d = dateAdd(d, 1)) time.push(d);
+  const r = rng(hashStr(`arch:${start}:${lat.toFixed(1)}`));
+  const base = SCENARIOS[scenario]?.temp ?? 8;
+  return {
+    latitude: lat,
+    longitude: lon,
+    daily: { time, temperature_2m_mean: time.map(() => +(base + (r() - 0.5) * 6).toFixed(1)), precipitation_sum: time.map(() => (r() < 0.45 ? +(r() * 5).toFixed(1) : 0)) },
+  };
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -10241,6 +10564,12 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       const m = /^\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
       if (!m) return new Response('ei tiiltä', { status: 404, headers: { 'content-type': 'text/plain' } });
       return new Response(await syntheticTilePng({ z: +m[1], x: +m[2], y: +m[3] }), { headers: { 'content-type': 'image/png' } });
+    }
+    if (url.hostname === 'ensemble-api.open-meteo.com') {
+      return json(syntheticEnsemble({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), modelId: url.searchParams.get('models') || '', nowMs: nowMs ?? Date.now(), days: +url.searchParams.get('forecast_days') || 35, scenario, vars: (url.searchParams.get('daily') || '').split(',') }));
+    }
+    if (url.hostname === 'archive-api.open-meteo.com') {
+      return json(syntheticArchive({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), start: url.searchParams.get('start_date'), end: url.searchParams.get('end_date'), scenario }));
     }
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
     if (url.hostname === 'api.open-meteo.com') {
@@ -10295,7 +10624,7 @@ function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
     return json({ error: { message: 'Demo-tilassa ei ole yhteyttä tähän palveluun' } }, 403);
   };
 }
-return { syntheticMapWx, syntheticGrid, encodePng, syntheticRadarPng, syntheticTilePng, syntheticCurrent, syntheticRadarMaps, syntheticResponse, syntheticNowcast, syntheticAir, syntheticWarningsFeed, syntheticObs, syntheticValidation, syntheticObsSeries, makeDemoFetch };
+return { syntheticMapWx, syntheticGrid, encodePng, syntheticRadarPng, syntheticTilePng, syntheticCurrent, syntheticRadarMaps, syntheticResponse, syntheticNowcast, syntheticAir, syntheticWarningsFeed, syntheticObs, syntheticValidation, syntheticObsSeries, syntheticEnsemble, syntheticArchive, makeDemoFetch };
 })();
 
 // ---- icons.js ----
@@ -10626,6 +10955,7 @@ __m['views'] = (() => {
 
 const { escapeHtml: esc, fmtTemp, fmtNum, fmtMm, fmtAmount, fmtAmountShort, windFrom, weekday, fmtDM, addDays, cap, mdToHtml, zonedToUtcMs, localNow } = __m['util'];
 const { SYMBOLS, nowPosition, snapshot, modelRows, describeNow, describeDay, describeHour, popText } = __m['blend'];
+const { weekTrend } = __m['longrange'];
 const { homeHeadline, hoursHeadline, weekHeadline, weekendLine, daySlippery, certaintyInfo, tomorrowHero, tomorrowWindow } = __m['headline'];
 const { icon, icon3d } = __m['icons'];
 const { meteogram, RANGES } = __m['meteogram'];
@@ -11159,12 +11489,13 @@ function dayHoursHtml({ fc, nowMs, day, air = null }) {
 }
 
 /** Viikko-sivu: otsikko, viikonloppu, ja päivät kromikapseleina yhteisellä lämpöasteikolla. Päivän napautus avaa sen tunnit. */
-function weekPageHtml({ fc, nowMs, open = null, air = null }) {
+function weekPageHtml({ fc, nowMs, open = null, air = null, long = null, longState = 'idle' }) {
   const { idx, frac, local } = nowPosition(fc, nowMs);
   const today = local.date;
   const days = fc.days.slice(0, 7);
-  const lo = Math.min(...days.map((d) => d.tmin));
-  const hi = Math.max(...days.map((d) => d.tmax));
+  const ld = long?.days || [];
+  const lo = Math.min(...days.map((d) => d.tmin), ...ld.map((d) => d.tmin.mid));
+  const hi = Math.max(...days.map((d) => d.tmax), ...ld.map((d) => d.tmax.mid));
   const span = hi - lo || 1;
   const pos = (t) => ((t - lo) / span) * 100;
   const nowT = snapshot(fc, idx, frac).temp;
@@ -11189,7 +11520,53 @@ function weekPageHtml({ fc, nowMs, open = null, air = null }) {
   const [w1, w2] = weekHeadline(days, today);
   const we = weekendLine(days, today);
   return `<p class="kick">Seuraavat ${days.length} päivää</p><h2 class="hl"><b>${esc(w1)}</b> <span>${esc(w2)}</span></h2>
-    ${we ? `<p class="wk-sub">${esc(we)}</p>` : ''}<p class="hint">Napauta päivää, niin näet sen tunnit.</p><div class="wds">${rows.join('')}</div>`;
+    ${we ? `<p class="wk-sub">${esc(we)}</p>` : ''}<p class="hint">Napauta päivää, niin näet sen tunnit.</p><div class="wds">${rows.join('')}</div>
+    ${longDaysHtml({ days: ld, pos, state: longState })}${longWeeksHtml(long, longState)}`;
+}
+
+const pct10 = (p) => `${Math.round(p * 10) * 10} %`;
+
+/** Päivät 8–16: parviennusteen mediaani kapselina ja 10–90 %:n vaihteluväli haaleana nauhana. Ei tunteja eikä säätä kuvakkeena, vain sateen todennäköisyys. */
+function longDaysHtml({ days, pos, state }) {
+  if (!days.length) {
+    if (state === 'loading') return '<p class="lr-note" role="status">Haetaan pidempää ennustetta…</p>';
+    if (state === 'error') return '<p class="lr-note">Pidempi ennuste ei juuri nyt vastannut. Yritetään uudelleen, kun palaat tälle sivulle.</p>';
+    return '';
+  }
+  const clampP = (x) => Math.max(0, Math.min(100, x));
+  const rows = days.map((d) => {
+    const left = clampP(pos(d.tmin.mid));
+    const width = Math.max(0, clampP(pos(d.tmax.mid)) - left);
+    const bl = clampP(pos(d.tmin.lo));
+    const bw = Math.max(0, clampP(pos(d.tmax.hi)) - bl);
+    const snowy = d.pSnow != null && d.pSnow >= 0.3 && d.pSnow >= (d.pWet ?? 0) * 0.5;
+    const wet = d.pWet != null && d.pWet >= 0.2 ? pct10(d.pWet) : '';
+    const sym = d.pWet >= 0.5 ? (snowy ? 'snow' : d.tmax.mid <= 2 ? 'sleet' : 'rain') : null;
+    const label = `, alin noin ${fmtTemp(d.tmin.mid)} (${fmtTemp(d.tmin.lo)}…${fmtTemp(d.tmin.hi)}), ylin noin ${fmtTemp(d.tmax.mid)} (${fmtTemp(d.tmax.lo)}…${fmtTemp(d.tmax.hi)})${wet ? `, ${snowy ? 'lumisateen' : 'sateen'} todennäköisyys ${pct10(d.pWet)}` : ''}`;
+    return `<div class="wd lr" role="listitem"><span class="wd-n"><b>${esc(cap(weekday(d.date)))}</b> <small>${esc(fmtDM(d.date))}</small></span>${sym ? icon3d(sym, true, 0) : '<span class="lr-ico" aria-hidden="true"></span>'}<span class="sr-only">${esc(label)}</span>
+      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi">${esc(fmtTemp(d.tmax.mid))}</em></span></span>
+      <span class="wd-x" aria-hidden="true">${wet ? `<span class="lr-k">${snowy ? 'lunta' : 'sade'}</span><span>${esc(wet)}</span>` : ''}</span></div>`;
+  });
+  return `<h3 class="lr-h">Päivät 8–${7 + days.length} <span>epävarmempi</span></h3>
+    <p class="lr-sub">Kapseli on todennäköisin lämpötila, haalea nauha väli, jolle sää osuu 8 kertaa 10:stä.</p><div class="wds" role="list">${rows.join('')}</div>`;
+}
+
+/** Viikot 3–5: keskilämpötila ja sademäärä vaihteluväleineen sekä suunta viime vuosien tavalliseen säähän verrattuna. */
+function longWeeksHtml(long, state) {
+  const weeks = long?.weeks || [];
+  if (!weeks.length) return state === 'ok' && long ? '<p class="lr-note">Viikkojen 3–5 suuntaa ei saatu.</p>' : '';
+  const t = (x) => fmtTemp(x);
+  const cards = weeks.map((w) => {
+    const tr = weekTrend(w);
+    const rain = w.precip ? `Sadetta noin ${fmtNum(w.precip.mid, w.precip.mid < 10 ? 1 : 0)} mm (${fmtNum(w.precip.lo, 0)}–${fmtNum(w.precip.hi, 0)} mm)${w.normal?.precip != null ? `, tavallisesti ${fmtNum(w.normal.precip, 0)} mm` : ''}.` : '';
+    const snow = w.pSnow != null && w.pSnow >= 0.2 ? ` Lumisateen mahdollisuus ${pct10(w.pSnow)}.` : '';
+    return `<article class="lr-week ${tr ? tr.cls : ''}"><p class="lr-wk">Viikko ${w.k} · ${esc(fmtDM(w.from))}–${esc(fmtDM(w.to))}</p>
+      ${tr ? `<p class="lr-tr"><b>${esc(tr.text)}</b> <span>${esc(tr.sub)}</span></p>` : ''}
+      <p class="lr-t">Keskilämpötila noin <b>${esc(t(w.t.mid))}</b> <span>(${esc(t(w.t.lo))}…${esc(t(w.t.hi))})</span>${w.normal ? `, tavallisesti ${esc(t(w.normal.t))}` : ''}</p>
+      <p class="lr-p">${esc(rain + snow)}</p></article>`;
+  });
+  const src = `${long.src.join(' ja ')}.${long.normalYears ? ` Tavallinen sää: ${long.normalYears} edellisen vuoden keskiarvo samoilta päiviltä (ERA5).` : ''} Näin pitkällä yksittäisen päivän sää ei ole ennustettavissa, mutta suunta usein on.`;
+  return `<h3 class="lr-h">Pitkä ennuste <span>viikot 3–5</span></h3><div class="lr-weeks">${cards.join('')}</div><p class="lr-src">${esc(src)}</p>`;
 }
 
 // ---------- Varmuus ----------
@@ -14246,6 +14623,7 @@ const { createBackdrop } = __m['backdrop'];
 const { logoPalette, logoSvg, logoDataUrl } = __m['logo'];
 const { nextViewport, MIN_TOP_PX } = __m['viewport'];
 const { RANGES: MG_RANGES } = __m['meteogram'];
+const { fetchLongRange, longView } = __m['longrange'];
 const { aiSettings, effectiveMode, shortReason, explain, chat, listModels, pickFlash, generate, textOf, withFallback, compactForecast, placeLabel } = __m['ai'];
 const { answerQuestion } = __m['answer'];
 const { verdict } = __m['advice'];
@@ -14263,8 +14641,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.7.1';
-const BUILD = '89dd2062a8'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.8.0';
+const BUILD = '4be74ee27f'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -14324,6 +14702,7 @@ const el = {
 
 const savedRefresh = store.num('refreshMin', 10);
 const state = {
+  long: { key: '', data: null, state: 'idle', at: 0 }, // pidempi ennuste (js/longrange.js), haetaan vain Viikko-sivulla
   place: null,
   results: null,
   fc: null,
@@ -14840,13 +15219,42 @@ function renderHours(now = nowMs()) {
   if (chart) renderMeteo(now);
 }
 
+const longKey = (today) => (state.place ? `${state.place.lat.toFixed(2)},${state.place.lon.toFixed(2)},${today}` : '');
+
+/** Hakee pidemmän ennusteen, kun Viikko-sivu on näkyvissä. Onnistunut haku pysyy voimassa 6 h, epäonnistunut yritetään uudelleen aikaisintaan minuutin päästä. */
+async function ensureLong(now = nowMs()) {
+  const { fc, place } = state;
+  if (!fc || !place) return;
+  const today = localNow(now, fc.tz).date;
+  const key = longKey(today);
+  const L = state.long;
+  if (L.key === key && (L.state === 'loading' || (L.state === 'ok' && now - L.at < 6 * 3600e3) || (L.state === 'error' && now - L.at < 60e3))) return;
+  state.long = { key, data: L.key === key ? L.data : null, state: 'loading', at: now };
+  queueMicrotask(() => renderWeek());
+  try {
+    const data = await fetchLongRange(place.lat, place.lon, today, { fetchFn, now: Date.now(), cache: !DEMO });
+    if (state.long.key !== key) return;
+    state.long = { key, data, state: 'ok', at: nowMs() };
+  } catch (e) {
+    if (state.long.key !== key) return;
+    console.warn('Pidempi ennuste:', e?.message || e);
+    state.long = { key, data: state.long.data, state: state.long.data ? 'ok' : 'error', at: nowMs() };
+  }
+  renderWeek();
+}
+
 /** Viikko-sivu. Avatun päivän tuntinauha aloittaa aamusta (tänään nykyhetkestä). */
 function renderWeek(now = nowMs()) {
   const { fc } = state;
   if (!fc) return;
   if (state.dayOpen && !fc.days.slice(0, 7).some((d) => d.date === state.dayOpen)) state.dayOpen = null;
   const dayLeft = $('.dstrip', el.daily)?.scrollLeft || 0;
-  if (patch('daily', el.daily, weekPageHtml({ fc, nowMs: now, open: state.dayOpen, air: currentAir(now) }))) {
+  const today = localNow(now, fc.tz).date;
+  const lk = longKey(today);
+  const long = state.long.key === lk && state.long.data ? longView(state.long.data, today, fc.days[Math.min(6, fc.days.length - 1)].date) : null;
+  const longState = state.long.key === lk ? state.long.state : 'idle';
+  if (state.page === 2) ensureLong(now);
+  if (patch('daily', el.daily, weekPageHtml({ fc, nowMs: now, open: state.dayOpen, air: currentAir(now), long, longState }))) {
     const ds = $('.dstrip', el.daily);
     if (ds) {
       if (dayLeft && ds.dataset.date === state.dayScrolled) ds.scrollLeft = dayLeft;
@@ -14881,6 +15289,7 @@ function onPageChange(i) {
   if (i === state.page) return;
   const prev = state.page;
   state.page = i;
+  if (i === 2) ensureLong();
   if (prev === 0 && i > 0 && !pageEntry && !state.sheet) {
     try {
       history.pushState({ saaalyPage: true }, '');

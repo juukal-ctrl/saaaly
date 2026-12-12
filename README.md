@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.7.1)
+# SääÄly – AI Weather (versio 1.8.0)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja kokeiluna Ilmatieteen laitos), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 
@@ -18,7 +18,7 @@ Sovelluksen neljä sivua ovat näytön kokoisen kuution kyljet. Kuutiota käänn
 |---|---|
 | **Koti** | Lämpötila, tuntuu kuin, sää, tuuli ja päivän alin ja ylin. Iso otsikko kertoo olennaisen: takki ja mihin asti on kuivaa, tai sateenvarjo ja milloin sade alkaa tai loppuu. Kromiradalla seuraavat 10 tuntia; tunnin napautus näyttää sen tiedot ylhäällä. Varoitukset ja huomiot ovat alapalkin kolmiossa (määrä ja vakavimman väri); napautus avaa listan. Siitepöly, ilmanlaatu ja UV näkyvät pieninä pillereinä otsikon alla vain silloin, kun niillä on merkitystä. |
 | **Tunnit** | **Parhaat ajat** kävelylle, lenkille ja pyöräilylle (napautus kertoo perustelut ja varaukset; viralliset varoitukset ensin). Tuntilista (13 tuntia, "Näytä 48 tuntia"). Rivin napautus avaa tuulen, puuskat, sateen, pilvisyyden, mallien eron, ilmanlaadun, UV:n ja siitepölyn (nyt-rivillä myös lähimmän sääaseman mittauksen). Kaavio-näkymässä sääkaavio 24 h / 48 h / 7 vrk. Kun sade on lähellä, tutkan sadekäyrä näyttää seuraavat 2 tuntia. |
-| **Viikko** | Seitsemän päivää, viikon suunta ja sadepäivät otsikossa, viikonlopun yhteenveto. Päivän napautus avaa sen tunnit ja kertoo tarvittaessa siitepölyn ja UV:n. |
+| **Viikko** | Seitsemän päivää, viikon suunta ja sadepäivät otsikossa, viikonlopun yhteenveto. Päivän napautus avaa sen tunnit ja kertoo tarvittaessa siitepölyn ja UV:n. Alla päivät 8–16 parviennusteista vaihteluvälin ja sateen todennäköisyyden kanssa sekä pitkä ennuste viikoille 3–5: tavallista lämpimämpää vai kylmempää, sademäärä ja lumen mahdollisuus. |
 | **Varmuus** | Ovatko säämallit samaa mieltä tänään ja huomenna. Jokainen helmi on yksi säämalli: vasemmalla kylmempi, oikealla lämpimämpi kuin SääÄlyn ennuste. **SääÄlyn osuvuus**: kuinka hyvin ennusteet ovat osuneet sääasemien havaintoihin (näkyy, kun vertailudataa on kaksi viikkoa). Lisäksi mallivertailu ja lähimmän sääaseman havainto. |
 
 Yläpalkin **paikkapilleri** avaa paikkapaneelin: haku, oma sijainti ja enintään kahdeksan **suosikkipaikkaa** (tähti tallentaa, talo merkitsee kodin), joista jokaisesta näkyy nykyinen lämpötila. Äsken katsottu paikka avautuu heti. **Tänään / Huomenna** vaihtaa kotisivun ja Tunnit-sivun huomiseen. **Kysy SääÄlyltä** avaa chatin, ja sen vieressä oleva **karttapainike** avaa koko näytön kartan: **Tutka** (yksi aikajana: havaittu sade 5 minuutin välein viimeiset 2 tuntia, tutkaennuste 5 minuutin välein 2 tuntia eteenpäin ja sen jälkeen säämallien sade-ennuste 48 tuntiin asti) ja **Pilvet** (pilvisyys seuraavan vuorokauden ajan). Kartta liikkuu sormella ja zoomautuu nipistämällä katutasolle asti; pohjana on OpenStreetMap-kartta, jossa näkyvät tiet, taajamat ja kadut (yöllä tummennettuna). Oma GPS-sijainti näkyy sinisenä pisteenä, jos olet sallinut sijainnin (tai painamalla **Näytä sijaintini**); sijaintia ei lähetetä minnekään. Valikosta (☰) löytyvät päivitys, sijainti, pukeutumisen kylmänsietokyky, päivitysväli, taustan animaatio, tiedot ja lisäasetukset.
@@ -80,6 +80,8 @@ Sovellus ei käytä omaa palvelinta, mainoksia, analytiikkaa eikä seurantaa. Se
 | `api.rainviewer.com`, `tilecache.rainviewer.com` | Tutkakartta Suomen ulkopuolella tai varalla (vain kun avaat kartan) | Kartan alue tiilinä (noin 150 km:n ruutuina), ei tarkkaa sijaintia |
 | `api.open-meteo.com` (monta pistettä) | Pilvi- ja sade-ennuste kartalla (vain kun avaat kartan) | Kartan alueen ruudukon pisteet |
 | `air-quality-api.open-meteo.com` | Ilmanlaatu, siitepöly ja UV (valinnainen) | Sijainti pyöristettynä kahteen desimaaliin |
+| `ensemble-api.open-meteo.com` | Parviennusteet päiville 8–16 ja viikoille 3–5 (vain Viikko-sivulla) | Sijainti pyöristettynä kahteen desimaaliin |
+| `archive-api.open-meteo.com` | Viime vuosien sää pitkän ennusteen vertailuun (kerran kuukaudessa) | Sijainti pyöristettynä kahteen desimaaliin |
 | `generativelanguage.googleapis.com` | Gemini (valinnainen, vain jos lisäät avaimen) | Kysymys ja sovelluksen säädata |
 
 Paikka, asetukset ja välimuisti tallentuvat vain tämän laitteen selaimeen. Fontti (Inter Display, SIL Open Font License, `inter-OFL.txt`) ja kartan varapohja (Natural Earth, julkista aineistoa) tulevat sovelluksen mukana. Tarkka karttapohja haetaan kartan avautuessa OpenStreetMapista (vain näkyvän alueen tiilet). Kartalla näkyvä oma GPS-sijainti piirretään vain laitteella eikä sitä lähetetä minnekään.
@@ -148,7 +150,7 @@ Repon juuressa ovat julkaistut tiedostot (GitHub Pages tarjoilee ne). Lähdekood
 ```
 cd src
 node tools/build.mjs                   # kokoaa js/-moduulit tiedostoksi saaaly.js, esikatselun ja julkaise/-kansion (ensin: osa testeistä tarkistaa julkaise/-kansion)
-node --test tests/*.test.js            # yksikkötestit (394 kpl)
+node --test tests/*.test.js            # yksikkötestit (403 kpl)
 node tools/publish.mjs                 # kopioi julkaise/-kansion tiedostot repon juureen
 python3 tools/e2e.py                   # selaintestit (68 kpl) julkaise/-kansiolle samasta alipolusta kuin GitHub Pages
 python3 tools/shot.py kuva.png "?demo=rain&at=2026-10-14T14:04:00%2B03:00"   # kuvakaappaus esimerkkitilasta
@@ -159,7 +161,7 @@ GitHub Actions (`.github/workflows/ci.yml`, "Testit") ajaa saman jokaisessa push
 
 Esikatselu esimerkkidatalla: `node tools/build.mjs` tekee tiedoston `src/esikatselu.html`, joka toimii ilman verkkoa. Osoitteen perään voi lisätä `?demo=rain`, `snow`, `thunder`, `fog` tai `clear` ja ajan, esimerkiksi `&at=2026-10-14T23:30:00%2B03:00`.
 
-Rakenne: `js/headline.js` (etusivun, Tunnit-, Viikko- ja Varmuus-sivujen otsikot), `js/views.js` (sivujen HTML), `js/app.js` (tila, sivut ja päivitys), `js/cube.js` (sivukuutio ja sen kääntö), `js/mapview.js` ja `js/geomap.js` (kartta: Tutka ja Pilvet), `js/blend.js` (mallien yhdistäminen ja sadejaksot), `js/advice.js` (takki, sateenvarjo, liukkaus), `js/meteogram.js` (sääkaavio), `js/sky.js` (animoitu taivas). Chatin oma vastausmoottori: `js/nlu.js`, `js/answer.js` ja `js/gazetteer.js`. Valinnaiset lähteet: `js/sources.js` (varmistus ja odotusajat), `js/nowcast.js` (tutkaennuste), `js/warnings.js` (varoitukset) ja `js/observations.js` (havainnot).
+Rakenne: `js/headline.js` (etusivun, Tunnit-, Viikko- ja Varmuus-sivujen otsikot), `js/views.js` (sivujen HTML), `js/app.js` (tila, sivut ja päivitys), `js/cube.js` (sivukuutio ja sen kääntö), `js/mapview.js` ja `js/geomap.js` (kartta: Tutka ja Pilvet), `js/blend.js` (mallien yhdistäminen ja sadejaksot), `js/advice.js` (takki, sateenvarjo, liukkaus), `js/meteogram.js` (sääkaavio), `js/sky.js` (animoitu taivas). Chatin oma vastausmoottori: `js/nlu.js`, `js/answer.js` ja `js/gazetteer.js`. Valinnaiset lähteet: `js/sources.js` (varmistus ja odotusajat), `js/nowcast.js` (tutkaennuste), `js/warnings.js` (varoitukset) ja `js/observations.js` (havainnot). Pidempi ennuste: `js/longrange.js`.
 
 Logo on `js/logo.js`: sama merkki on sovelluksen sisällä ja selaimen välilehdessä (värit auringon mukaan) sekä aloitusnäytön kuvakkeena (päivän värit). Kuvakkeet tehdään komennolla `python3 tools/make-icons.py`.
 

@@ -541,6 +541,53 @@ export function syntheticObsSeries({ fmisids, startMs, endMs, scenario = 'mixed'
   return `<?xml version="1.0" encoding="UTF-8"?><wfs:FeatureCollection timeStamp="${iso(nowMs)}" numberMatched="${members.length}" numberReturned="${members.length}" ${ns}>${members.join('')}</wfs:FeatureCollection>`;
 }
 
+// ---------- Pitkä ennuste (parvi) ja arkisto ----------
+
+const dateAdd = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
+
+/** Parviennuste päivittäin: jäsenet hajaantuvat ajan myötä, lämpötila hieman tavallista kylmempää (näkyy suuntana). */
+export function syntheticEnsemble({ lat, lon, modelId, nowMs, days = 35, scenario = 'mixed', vars = [] }) {
+  const today = localNow(nowMs, 'Europe/Helsinki').date;
+  const members = modelId.startsWith('ecmwf') ? 51 : 31;
+  const base = (SCENARIOS[scenario]?.temp ?? 8) - 1.5;
+  const wet = scenario === 'clear' ? 0.15 : scenario === 'rain' || scenario === 'snow' ? 0.65 : 0.4;
+  const time = Array.from({ length: days }, (_, i) => dateAdd(today, i));
+  const daily = { time };
+  for (let m = 0; m < members; m++) {
+    const r = rng(hashStr(`${modelId}:${m}:${lat.toFixed(1)}:${lon.toFixed(1)}`));
+    let drift = 0;
+    const tx = [], tn = [], tm = [], pr = [], sn = [];
+    for (let i = 0; i < days; i++) {
+      drift += (r() - 0.5) * (0.6 + i * 0.12);
+      const mean = base - i * 0.05 + drift + Math.sin((i + m) / 3) * 0.8;
+      const amp = 2.5 + r() * 2;
+      const p = r() < wet ? Math.round(r() * r() * 12 * 10) / 10 : 0;
+      tx.push(+(mean + amp).toFixed(1));
+      tn.push(+(mean - amp).toFixed(1));
+      tm.push(+mean.toFixed(1));
+      pr.push(p);
+      sn.push(mean < 0.5 ? +(p * 0.7).toFixed(1) : 0);
+    }
+    const sfx = m === 0 ? '' : `_member${String(m).padStart(2, '0')}`;
+    const all = { temperature_2m_max: tx, temperature_2m_min: tn, temperature_2m_mean: tm, precipitation_sum: pr, snowfall_sum: sn };
+    for (const v of vars) if (all[v]) daily[v + sfx] = all[v];
+  }
+  return { latitude: lat, longitude: lon, timezone: 'Europe/Helsinki', daily };
+}
+
+/** Arkistodata (ERA5:n muoto) normaalien laskemiseen. */
+export function syntheticArchive({ lat, lon, start, end, scenario = 'mixed' }) {
+  const time = [];
+  for (let d = start; d <= end; d = dateAdd(d, 1)) time.push(d);
+  const r = rng(hashStr(`arch:${start}:${lat.toFixed(1)}`));
+  const base = SCENARIOS[scenario]?.temp ?? 8;
+  return {
+    latitude: lat,
+    longitude: lon,
+    daily: { time, temperature_2m_mean: time.map(() => +(base + (r() - 0.5) * 6).toFixed(1)), precipitation_sum: time.map(() => (r() < 0.45 ? +(r() * 5).toFixed(1) : 0)) },
+  };
+}
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -582,6 +629,12 @@ export function makeDemoFetch({ scenario = 'mixed', nowMs, log } = {}) {
       const m = /^\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
       if (!m) return new Response('ei tiiltä', { status: 404, headers: { 'content-type': 'text/plain' } });
       return new Response(await syntheticTilePng({ z: +m[1], x: +m[2], y: +m[3] }), { headers: { 'content-type': 'image/png' } });
+    }
+    if (url.hostname === 'ensemble-api.open-meteo.com') {
+      return json(syntheticEnsemble({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), modelId: url.searchParams.get('models') || '', nowMs: nowMs ?? Date.now(), days: +url.searchParams.get('forecast_days') || 35, scenario, vars: (url.searchParams.get('daily') || '').split(',') }));
+    }
+    if (url.hostname === 'archive-api.open-meteo.com') {
+      return json(syntheticArchive({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), start: url.searchParams.get('start_date'), end: url.searchParams.get('end_date'), scenario }));
     }
     if (url.hostname === 'air-quality-api.open-meteo.com') return json(syntheticAir({ lat: +url.searchParams.get('latitude'), lon: +url.searchParams.get('longitude'), nowMs: nowMs ?? Date.now(), scenario, days: +url.searchParams.get('forecast_days') || 4 }));
     if (url.hostname === 'api.open-meteo.com') {

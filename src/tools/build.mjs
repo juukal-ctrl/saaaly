@@ -82,6 +82,8 @@ const CSP_CONNECT = [
   'https://opendata.fmi.fi', // lähimmän sääaseman havainto, ks. js/observations.js
   'https://api.rainviewer.com', // tutkakartan kehysluettelo, ks. js/mapview.js
   'https://openwms.fmi.fi', // Ilmatieteen laitoksen tutkakuvat (WMS, luetaan fetchillä tutkaennustetta varten), ks. js/radar.js
+  'https://ensemble-api.open-meteo.com', // parviennusteet päiville 8–16 ja viikoille 3–5, ks. js/longrange.js
+  'https://archive-api.open-meteo.com', // viime vuosien sää pitkän ennusteen vertailuun, ks. js/longrange.js
   'https://air-quality-api.open-meteo.com', // ilmanlaatu, siitepöly ja UV:n varalähde, ks. js/airquality.js
   'https://tile.openstreetmap.org', // kartan pohjatiilet (haetaan fetchillä, jotta vanhan näkymän haut voi perua), ks. js/geomap.js
 ];
