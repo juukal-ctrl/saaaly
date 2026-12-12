@@ -5879,3 +5879,7 @@ body.light .warn-btn {
 .wd.lr .wd-x span {
   white-space: nowrap;
 }
+
+.lr-wk span {
+  font-weight: 500;
+}

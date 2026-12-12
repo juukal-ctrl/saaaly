@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.8.1 – Viikko 5 näkyy
+
+- Korjaus: pitkän ennusteen viikko 5 jäi pois, koska parviennusteen viimeinen päivä on usein vajaa (ajo loppuu kesken päivän), ja viikko hylättiin, jos siitä puuttui yksikin päivä. Nyt viikko lasketaan, kun siitä on vähintään neljä päivää, ja kortissa kerrotaan, montako päivää ennuste kattaa. Sademäärä skaalataan koko viikolle.
+
 ## 1.8.0 – Ennuste 16 päivään ja pitkä ennuste viikoille 3–5
 
 - **Päivät 8–16.** Viikko-sivun seitsemän päivän alle tulee yhdeksän päivää lisää. Ne lasketaan ECMWF:n (51 ajoa) ja GFS:n (31 ajoa) parviennusteista: kapseli on todennäköisin alin ja ylin lämpötila, haalea nauha väli, jolle sää osuu 8 kertaa 10:stä, ja oikealla sateen tai lumen todennäköisyys. Sääsymboli näytetään vain, kun sade on todennäköistä, koska näin kaukana pilvisyyttä ei pysty ennustamaan.

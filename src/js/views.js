@@ -608,7 +608,7 @@ function longWeeksHtml(long, state) {
     const tr = weekTrend(w);
     const rain = w.precip ? `Sadetta noin ${fmtNum(w.precip.mid, w.precip.mid < 10 ? 1 : 0)} mm (${fmtNum(w.precip.lo, 0)}–${fmtNum(w.precip.hi, 0)} mm)${w.normal?.precip != null ? `, tavallisesti ${fmtNum(w.normal.precip, 0)} mm` : ''}.` : '';
     const snow = w.pSnow != null && w.pSnow >= 0.2 ? ` Lumisateen mahdollisuus ${pct10(w.pSnow)}.` : '';
-    return `<article class="lr-week ${tr ? tr.cls : ''}"><p class="lr-wk">Viikko ${w.k} · ${esc(fmtDM(w.from))}–${esc(fmtDM(w.to))}</p>
+    return `<article class="lr-week ${tr ? tr.cls : ''}"><p class="lr-wk">Viikko ${w.k} · ${esc(fmtDM(w.from))}–${esc(fmtDM(w.to))}${w.days < 7 ? ` <span>(ennuste kattaa ${w.days} päivää)</span>` : ''}</p>
       ${tr ? `<p class="lr-tr"><b>${esc(tr.text)}</b> <span>${esc(tr.sub)}</span></p>` : ''}
       <p class="lr-t">Keskilämpötila noin <b>${esc(t(w.t.mid))}</b> <span>(${esc(t(w.t.lo))}…${esc(t(w.t.hi))})</span>${w.normal ? `, tavallisesti ${esc(t(w.normal.t))}` : ''}</p>
       <p class="lr-p">${esc(rain + snow)}</p></article>`;

@@ -122,3 +122,18 @@ test('ensUrl: päiväarvot, paikallinen aikavyöhyke ja pyöristetty sijainti', 
   assert.equal(u.searchParams.get('timezone'), 'auto');
   assert.ok(u.searchParams.get('daily').includes('temperature_2m_mean'));
 });
+
+test('longWeeks: vajaa viimeinen viikko lasketaan saatavilla olevista päivistä (vähintään 4)', () => {
+  const g = sets()[1];
+  const cut = (n) => ({ ...g, v: Object.fromEntries(Object.entries(g.v).map(([k, rows]) => [k, rows.map((r) => r.map((x, i) => (i >= n ? null : x)))])) });
+  // 33 päivää dataa: viikko 5 (päivät 28–34) kattaa 5 päivää
+  const w = longWeeks([cut(33)], TODAY);
+  assert.deepEqual(w.map((x) => [x.k, x.days]), [[3, 7], [4, 7], [5, 5]]);
+  // ajo loppuu kesken päivän: viimeinen päivä puuttuu osalta jäsenistä, se jätetään pois mutta jäsenet säilyvät
+  const half = { ...g, v: Object.fromEntries(Object.entries(g.v).map(([k, rows]) => [k, rows.map((r, m) => r.map((x, i) => (i === 34 && m % 2 ? null : x)))])) };
+  const w5 = longWeeks([half], TODAY).find((x) => x.k === 5);
+  assert.equal(w5.days, 6);
+  assert.equal(w5.n, 31);
+  // vain 3 päivää: ei viikkoa
+  assert.deepEqual(longWeeks([cut(31)], TODAY).map((x) => x.k), [3, 4]);
+});

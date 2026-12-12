@@ -96,21 +96,32 @@ export function longDays(sets, from, to) {
   return days;
 }
 
-/** Viikko jäsenittäin: keskilämpötila, sadesumma ja lumisumma. Jäsen jätetään pois, jos siltä puuttuu päivä. */
-function weekMembers(set, dates) {
-  const idx = dates.map((d) => set.dates.indexOf(d));
-  if (idx.some((i) => i < 0)) return [];
-  return set.v.tmean.map((row, m) => {
-    const t = idx.map((i) => row[i]);
-    if (t.some((x) => x == null)) return null;
-    const sum = (key) => {
-      const r = set.v[key]?.[m];
-      if (!r) return null;
-      const xs = idx.map((i) => r[i]);
-      return xs.some((x) => x == null) ? null : xs.reduce((a, b) => a + b, 0);
-    };
-    return { t: t.reduce((a, b) => a + b, 0) / t.length, precip: sum('precip'), snow: sum('snow') };
-  }).filter(Boolean);
+/**
+ * Viikko jäsenittäin: keskilämpötila sekä sade- ja lumisumma (seitsemään päivään skaalattuna). Parven viimeiset päivät
+ * ovat usein vajaita (ajo loppuu kesken paikallisen päivän), joten mukaan otetaan päivät, joilta valtaosalla jäsenistä on
+ * arvo; vähintään neljä päivää tarvitaan. Jäsen jätetään pois, jos siltä puuttuu jokin näistä päivistä.
+ */
+function weekMembers(set, dates, minDays = 4) {
+  const rows = set.v.tmean;
+  const idx = dates
+    .map((d) => set.dates.indexOf(d))
+    .filter((i) => i >= 0 && rows.filter((r) => r[i] != null).length >= rows.length * 0.8);
+  if (idx.length < minDays) return { mem: [], days: idx.length };
+  const scale = 7 / idx.length;
+  const mem = rows
+    .map((row, m) => {
+      const t = idx.map((i) => row[i]);
+      if (t.some((x) => x == null)) return null;
+      const sum = (key) => {
+        const r = set.v[key]?.[m];
+        if (!r) return null;
+        const xs = idx.map((i) => r[i]);
+        return xs.some((x) => x == null) ? null : xs.reduce((a, b) => a + b, 0) * scale;
+      };
+      return { t: t.reduce((a, b) => a + b, 0) / t.length, precip: sum('precip'), snow: sum('snow') };
+    })
+    .filter(Boolean);
+  return { mem, days: idx.length };
 }
 
 /** Viikot k (3 = päivät 15–21 tänään mukaan luettuna) pisimmästä parvesta, normaaliin verrattuna, kun se on tiedossa. */
@@ -121,7 +132,7 @@ export function longWeeks(sets, today, normals = null, weeks = LONG_WEEKS) {
   for (const k of weeks) {
     const from = addDays(today, 7 * (k - 1));
     const dates = Array.from({ length: 7 }, (_, i) => addDays(from, i));
-    const mem = weekMembers(set, dates);
+    const { mem, days } = weekMembers(set, dates);
     if (mem.length < 5) continue;
     const t = band(mem.map((m) => m.t));
     const precip = band(mem.map((m) => m.precip));
@@ -132,6 +143,7 @@ export function longWeeks(sets, today, normals = null, weeks = LONG_WEEKS) {
       from,
       to: dates[6],
       n: mem.length,
+      days,
       t,
       precip,
       pSnow: snowVals.length ? share(snowVals, (x) => x >= 2) : null,
