@@ -1,0 +1,55 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "current temperature in Turku with °C, sky state in words, feels-like, next hours: hour, sky, temperature, rain amount; tap opens the SääÄly app",
+  "asked": "none",
+  "theme": null,
+  "manner": null,
+  "build": "weather",
+  "ideas": [
+    {
+      "name": "Tuntinauha",
+      "body": "next: hero temperature and sky glyph, then a row of hours",
+      "move": "bars",
+      "holds": "hero the temperature now, each column an hour's sky glyph, temperature and rain bar",
+      "own": false,
+      "ground": "#1757AC #124486 #C4DCFF / dark #11305A #26436A #C4DCFF",
+      "rows": "hour on top, glyph, temperature, thin rain bar on a base line",
+      "fit": 5,
+      "calm": false
+    },
+    {
+      "name": "Taivaan sävy",
+      "body": "count: the ground takes the hue of the sky now, hero temperature",
+      "move": "colors",
+      "holds": "ground hue the sky state, hero temperature, line the next change",
+      "own": false,
+      "ground": "#2F6FD0 #255DB3 #FFE08A / dark #10284D #1C3A66 #FFE08A",
+      "rows": "time and words of the next change",
+      "fit": 4,
+      "calm": false
+    },
+    {
+      "name": "Sadekaista",
+      "body": "level: a lane of hours where rain fills bars",
+      "move": "lane",
+      "holds": "bar height the rain per hour, hero the temperature",
+      "own": false,
+      "ground": "#E8F0FB #D3E2F6 #1757AC / dark #0F1D33 #1B2D4A #8CB8F5",
+      "rows": "hour labels under the lane",
+      "fit": 4,
+      "calm": false
+    },
+    {
+      "name": "Pelkkä luku",
+      "body": "calm: type and one box with the next hours",
+      "move": "digits",
+      "holds": "large temperature, sky in words, box with 3 hours",
+      "own": false,
+      "ground": "#F3F5F9 #E4E8F0 #1757AC / dark #12161D #1E2430 #8CB8F5",
+      "rows": "hour, temperature, rain in one line",
+      "fit": 3,
+      "calm": true
+    }
+  ]
+}

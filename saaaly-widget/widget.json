@@ -1,0 +1,20 @@
+{"harness": "2.0", "platform": "android", 
+  "name": "SääÄly Turku",
+  "prompt": "Tee tästä widget Android-puhelimeeni: SääÄly-sääsovelluksen nykyinen sää ja lähituntien ennuste Turussa, tiedot Open-Meteosta, napautus avaa sovelluksen https://juukal-ctrl.github.io/saaaly/",
+  "look": {
+    "level": 3,
+    "style": "Taivaan sävy",
+    "move": "symbol",
+    "idea": "Kuinka lämmin Turussa on nyt ja mitä tulee",
+    "hero": "Lämpötila nyt, taivaan kuva sen perässä",
+    "archetype": "number",
+    "palette": "sky hue that follows the weather",
+    "type": "default, temperature bold"
+  },
+  "hosts": ["api.open-meteo.com"],
+  "connector": null,
+  "updates": [
+    {"kind": "clock", "origin": "inferred", "every": 60},
+    {"kind": "poll", "origin": "inferred", "minutes": 30}
+  ]
+}
