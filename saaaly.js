@@ -11148,7 +11148,8 @@ function selLabel(sel) {
 
 function placeHtml(place) {
   if (!place || !place.name) return '<span class="place-name"><span class="pn">Haetaan sijaintia…</span></span><span class="place-sub">Hetki vain</span><span class="sr-only">, vaihda paikkakuntaa</span>';
-  const sub = placeSubtitle(place);
+  // Yläpalkin pilleriin ei mahdu maata: kotimaan paikoista jätetään ", Suomi" pois (paikkapaneelissa se näkyy edelleen).
+  const sub = placeSubtitle(place).replace(/, Suomi$/, '');
   const note = place.note ? ` (${place.note})` : '';
   const pin = place.gps ? `<span class="pin" title="Perustuu sijaintiisi">${SVG.locate}</span>` : '';
   // Painikkeen nimi = näkyvä paikka + piiloteksti (WCAG 2.5.3), ei erillistä aria-labelia.
@@ -11346,9 +11347,10 @@ function dayAirBits(fc, air, day) {
 // Radan tuntipaikat esirenderöidyssä radassa (412 x 750 -yksikön alue): c = kuvakkeen keskipiste, d = piste radan pinnalla.
 // Paikat on valittu käsin radan ulkokaarteisiin niin, että teksti (vasen yläkulma) ja Kysy-pilleri (alareuna) jäävät vapaiksi.
 const TRACK_START = [290, 170];
+// Kellonaika näkyy lappuna radan pinnalla pisteessä d; oikean reunan tunneilla lappu on siirretty radan sisäreunaan, jottei se peitä kuvaketta.
 const TRACK = [
-  { c: [380, 236], d: [359.5, 238.0] },
-  { c: [380, 330], d: [351.3, 317.2] },
+  { c: [380, 236], d: [347, 238.0] },
+  { c: [380, 330], d: [341, 317.2] },
   { c: [300, 420], d: [283.4, 379.0] },
   { c: [226, 424], d: [224.0, 390.1] },
   { c: [152, 430], d: [142.3, 400.1] },
@@ -11356,7 +11358,7 @@ const TRACK = [
   { c: [168, 628], d: [172.8, 579.4] },
   { c: [240, 636], d: [250.7, 593.8] },
   { c: [382, 560], d: [331.1, 601.2] },
-  { c: [382, 650], d: [357.1, 654.2] },
+  { c: [382, 650], d: [346, 654.2] },
 ];
 const TRACK_HOURS = TRACK.length;
 const pct = (v, total) => `${((v / total) * 100).toFixed(2)}%`;
@@ -11377,9 +11379,10 @@ function trackHtml({ fc, nowMs, sel, day = 'today' }) {
     const pressed = sel.type === 'hour' && sel.iso === h.t;
     // Ruudunlukijan nimi alkaa näkyvällä tekstillä (WCAG 2.5.3), lisätieto piilotekstinä perässä.
     const extra = `, ${weekday(h.t.slice(0, 10))}, ${SYMBOLS[h.sym]}`;
-    out.push(`<i class="td" style="left:${pct(pt.d[0], 412)};top:${pct(pt.d[1], 750)}"></i>`);
+    // Kellonaika on lappuna radalla, jolloin tunnit luetaan radan suuntaan; painikkeessa sama aika ruudunlukijalle.
+    out.push(`<i class="td" style="left:${pct(pt.d[0], 412)};top:${pct(pt.d[1], 750)}" aria-hidden="true">${hh(h.t)}</i>`);
     out.push(
-      `<button class="th" type="button" style="left:${pct(pt.c[0], 412)};top:${pct(pt.c[1], 750)}" data-act="hour" data-iso="${esc(h.t)}" aria-pressed="${pressed}"><span class="th-ic">${icon3d(h.sym, h.isDay, 0)}</span><b>${esc(fmtTemp(h.temp))}</b> <span>klo ${hh(h.t)}</span><span class="sr-only">${esc(extra)}</span></button>`,
+      `<button class="th" type="button" style="left:${pct(pt.c[0], 412)};top:${pct(pt.c[1], 750)}" data-act="hour" data-iso="${esc(h.t)}" aria-pressed="${pressed}"><span class="th-ic">${icon3d(h.sym, h.isDay, 0)}</span><b>${esc(fmtTemp(h.temp))}</b> <span class="sr-only">klo ${hh(h.t)}</span><span class="sr-only">${esc(extra)}</span></button>`,
     );
   });
   return `<div class="trk-img" aria-hidden="true"></div>${out.join('')}`;
@@ -11653,7 +11656,7 @@ function longDaysHtml({ days, pos, state }) {
     const sym = d.pWet >= 0.5 ? (snowy ? 'snow' : d.tmax.mid <= 2 ? 'sleet' : 'rain') : null;
     const label = `, alin noin ${fmtTemp(d.tmin.mid)} (${fmtTemp(d.tmin.lo)}…${fmtTemp(d.tmin.hi)}), ylin noin ${fmtTemp(d.tmax.mid)} (${fmtTemp(d.tmax.lo)}…${fmtTemp(d.tmax.hi)})${wet ? `, ${snowy ? 'lumisateen' : 'sateen'} todennäköisyys ${pct10(d.pWet)}` : ''}`;
     return `<div class="wd lr" role="listitem"><span class="wd-n"><b>${esc(cap(weekday(d.date)))}</b> <small>${esc(fmtDM(d.date))}</small></span>${sym ? icon3d(sym, true, 0) : '<span class="lr-ico" aria-hidden="true"></span>'}<span class="sr-only">${esc(label)}</span>
-      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"><em class="lo">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi">${esc(fmtTemp(d.tmax.mid))}</em></span></span>
+      <span class="wd-r" aria-hidden="true"><span class="lr-band" style="left:${bl.toFixed(1)}%;width:${bw.toFixed(1)}%"></span><span class="wd-cap" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></span><em class="lo" style="right:max(calc(${(100 - bl).toFixed(1)}% + 8px), calc(${(100 - left).toFixed(1)}% + 22px))">${esc(fmtTemp(d.tmin.mid))}</em><em class="hi" style="left:max(calc(${(bl + bw).toFixed(1)}% + 8px), calc(${(left + width).toFixed(1)}% + 22px))">${esc(fmtTemp(d.tmax.mid))}</em></span>
       <span class="wd-x" aria-hidden="true">${wet ? `<span class="lr-k">${snowy ? 'lunta' : 'sade'}</span><span>${esc(wet)}</span>` : ''}</span></div>`;
   });
   return `<h3 class="lr-h">Päivät 8–${7 + days.length} <span>epävarmempi</span></h3>
@@ -14754,8 +14757,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.9.2';
-const BUILD = 'd297e11af9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.9.4';
+const BUILD = '7179e12e12'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
