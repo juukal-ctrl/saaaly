@@ -10852,8 +10852,9 @@ const KEY3D = {
   mostly_cloudy: ['part_cloud', 'moonpart'],
   overcast: ['cloud', 'cloud'],
   fog: ['cloud', 'cloud'],
-  drizzle: ['rain', 'rain'],
-  rain_light: ['rain', 'rain'],
+  drizzle: ['drizzle', 'drizzle'], // pienet pisarat: tihku ei näytä vesisateelta
+  rain_light: ['rain_light', 'rain_light'], // kaksi pisaraa
+
   rain: ['rain', 'rain'],
   rain_heavy: ['rain', 'rain'],
   sleet: ['sleet', 'sleet'], // pisara, hiutale, pisara: sateen ja lumen välimuoto
@@ -14753,8 +14754,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.9.1';
-const BUILD = '73d332c25e'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.9.2';
+const BUILD = 'd297e11af9'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------

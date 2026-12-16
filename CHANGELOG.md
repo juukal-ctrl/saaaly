@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.9.2 – Tihku näyttää tihkulta
+
+- Korjaus: sääkuvake näytti kolme isoa sadepisaraa aina kun satoi, vaikka teksti sanoi "tihkua". Nyt tihkulla on oma kuvake pienillä pisaroilla ja heikolla vesisateella kahden pisaran kuvake. Kolme isoa pisaraa jää vesisateelle, ja kova sade näkyy kuten ennenkin.
+
 ## 1.9.1 – Sääaseman havainto toimii taas
 
 - Korjaus: lähimmän sääaseman havainto ei löytynyt, koska Ilmatieteen laitoksen koordinaattihaku palauttaa nykyään tyhjän vastauksen. Siksi Varmuus-sivun havaintokortti ei näkynyt eikä versiossa 1.9.0 tullut havaintokorjaus toiminut. Nyt asemat haetaan noin 35 km:n alueelta ja niistä valitaan lähin, jolla on tuore mittaus. Tarkistettu oikealla datalla: Turku (Artukainen 5 km), Helsinki (Kaisaniemi), Rovaniemi, Kuusamo ja Utsjoki (Kevo 17 km).
