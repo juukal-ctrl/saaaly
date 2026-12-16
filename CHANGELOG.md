@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 1.9.4 – Tihku näyttää tihkulta
+
+- Korjaus: sääkuvake näytti kolme isoa sadepisaraa aina kun satoi, vaikka teksti sanoi "tihkua". Nyt tihkulla on oma kuvake pienillä pisaroilla ja heikolla vesisateella kahden pisaran kuvake. Kolme isoa pisaraa jää vesisateelle, ja kova sade näkyy kuten ennenkin.
+
 ## 1.9.3 – Tuntiradan kellonajat radalla
 
 - **Kotisivun tuntiradalla kellonaika on nyt lappuna radan pinnalla** (15, 16, 17…). Tunnit luetaan radan suuntaan, eikä keskirivi enää näytä väärinpäin luettuna "19, 18, 17". Tunnin kohdalla näkyvät kuvake ja lämpötila; ruudunlukija kertoo kellonajan kuten ennenkin.

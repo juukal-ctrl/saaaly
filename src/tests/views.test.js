@@ -127,6 +127,10 @@ test('3D-kuvake: jokaiselle sääsymbolille on kuva päivällä ja yöllä', () 
     }
   }
   assert.match(icon3d('fog', true), /wx3-fog/);
+  // Tihku ja heikko sade eivät näytä samalta kuin vesisade (kolme isoa pisaraa)
+  assert.equal(icon3dKey('drizzle', true), 'd-drizzle');
+  assert.equal(icon3dKey('rain_light', false), 'n-rain_light');
+  assert.equal(icon3dKey('rain', true), 'd-rain');
 });
 
 test('tunnit: 13 riviä nykyhetkestä, 3D-kuvakkeet, rivin napautus avaa tiedot paikallaan', () => {

@@ -1,4 +1,4 @@
-# SääÄly – AI Weather (versio 1.9.3)
+# SääÄly – AI Weather (versio 1.9.4)
 
 Sääsovellus, joka hakee ennusteen usealta säämallilta (ECMWF, MET Norway, DMI, DWD ICON, Météo-France, UK Met Office, NOAA GFS, Kanadan GEM ja ECMWF:n tekoälymalli AIFS), yhdistää ne **koodilla** yhdeksi tunti- ja päiväennusteeksi, korjaa lähituntien lämpötilaa lähimmän sääaseman havainnolla ja kertoo suoraan, mitä se tarkoittaa: mitä pukea, tarvitaanko sateenvarjoa ja milloin sade alkaa tai loppuu. Mukana on chat, jolta voi kysyä säästä suomeksi, myös toisen paikkakunnan säästä.
 

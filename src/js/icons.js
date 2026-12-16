@@ -113,8 +113,9 @@ const KEY3D = {
   mostly_cloudy: ['part_cloud', 'moonpart'],
   overcast: ['cloud', 'cloud'],
   fog: ['cloud', 'cloud'],
-  drizzle: ['rain', 'rain'],
-  rain_light: ['rain', 'rain'],
+  drizzle: ['drizzle', 'drizzle'], // pienet pisarat: tihku ei näytä vesisateelta
+  rain_light: ['rain_light', 'rain_light'], // kaksi pisaraa
+
   rain: ['rain', 'rain'],
   rain_heavy: ['rain', 'rain'],
   sleet: ['sleet', 'sleet'], // pisara, hiutale, pisara: sateen ja lumen välimuoto
