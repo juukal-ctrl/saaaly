@@ -142,6 +142,36 @@ test('pickSymbol valitsee oikean symbolin', () => {
   assert.equal(pickSymbol({ precip: 0, cloud: 100, fogShare: 0.8 }), 'fog');
 });
 
+test('pickSymbol: sumu ja utu näkyvyydestä, jäätävä sade, kuurot, rakeet ja lumipyry', () => {
+  // Näkyvyys alle 1 km on sumua, vaikka yksikään malli ei antaisi sumukoodia
+  assert.equal(pickSymbol({ precip: 0, cloud: 100, vis: 400, hum: 98 }), 'fog');
+  assert.equal(pickSymbol({ precip: 0, cloud: 60, vis: 2000, hum: 92 }), 'mist');
+  assert.equal(pickSymbol({ precip: 0, cloud: 50, vis: 2000, hum: 50 }), 'partly_cloudy'); // kuiva auer ei ole utua
+  assert.equal(pickSymbol({ precip: 0, cloud: 50, vis: 20000, hum: 95 }), 'partly_cloudy');
+  // Jäätävä sade: mallien koodista tai vesisateesta pakkasella
+  assert.equal(pickSymbol({ precip: 0.15, cloud: 95, frzShare: 0.5 }), 'freezing_drizzle');
+  assert.equal(pickSymbol({ precip: 1, cloud: 95, frzShare: 0.5 }), 'freezing_rain');
+  assert.equal(pickSymbol({ precip: 1, cloud: 95, temp: -2 }), 'freezing_rain');
+  assert.equal(pickSymbol({ precip: 1, cloud: 95, temp: 2 }), 'rain');
+  // Kuurot: mallit antavat kuurokoodeja ja välillä aurinko paistaa
+  assert.equal(pickSymbol({ precip: 0.5, cloud: 60, showerShare: 0.7 }), 'showers');
+  assert.equal(pickSymbol({ precip: 0.5, cloud: 95, showerShare: 0.7 }), 'rain_light');
+  assert.equal(pickSymbol({ precip: 4, cloud: 60, showerShare: 0.7 }), 'rain_heavy');
+  assert.equal(pickSymbol({ precip: 0.5, cloud: 60, snowShare: 1, showerShare: 0.7 }), 'snow_showers');
+  // Ukkonen ja rakeet
+  assert.equal(pickSymbol({ precip: 2, cloud: 95, thunderShare: 0.6, hailShare: 0.5 }), 'thunder_hail');
+  // Lumipyry: lumisade ja kova tuuli
+  assert.equal(pickSymbol({ precip: 1, cloud: 100, snowShare: 1, wind: 12, gust: 18 }), 'blizzard');
+  assert.equal(pickSymbol({ precip: 1, cloud: 100, snowShare: 1, wind: 5, gust: 9 }), 'snow');
+});
+
+test('näkyvyys yhdistetään malleista ja sumu näkyy tuntisymbolina', () => {
+  const foggy = (key) => handModel(key, 1, () => 3, { extra: { precipitation: Array(48).fill(0), weather_code: Array(48).fill(3), cloud_cover: Array(48).fill(100), relative_humidity_2m: Array(48).fill(99), visibility: Array(48).fill(300) } });
+  const fc = blendForecast([foggy('a'), foggy('b'), foggy('c')]);
+  assert.equal(fc.hours[10].vis, 300);
+  assert.equal(fc.hours[10].sym, 'fog');
+});
+
 test('lumi tunnistetaan lumisateesta ja pakkasesta', () => {
   const snowy = (key) => handModel(key, 1, () => -3, { extra: { precipitation: Array(48).fill(1), snowfall: Array(48).fill(0.7), weather_code: Array(48).fill(73), cloud_cover: Array(48).fill(100) } });
   const fc = blendForecast([snowy('a'), snowy('b'), snowy('c')]);

@@ -35,7 +35,7 @@ const EXPECTED = [
   'inter-OFL.txt',
   'map-nordic.json',
   'map-europe.json',
-  ...['d-sun', 'd-part_sun', 'd-part', 'd-part_cloud', 'd-cloud', 'd-drizzle', 'd-rain_light', 'd-rain', 'd-snow', 'd-sleet', 'd-storm', 'n-moon', 'n-moonpart', 'n-cloud', 'n-drizzle', 'n-rain_light', 'n-rain', 'n-snow', 'n-sleet', 'n-storm'].map((n) => `wx-${n}.webp`),
+  ...['d-sun', 'd-part_sun', 'd-part', 'd-part_cloud', 'd-cloud', 'd-drizzle', 'd-rain_light', 'd-rain', 'd-snow', 'd-sleet', 'd-storm', 'd-showers', 'd-snow_showers', 'd-freezing_drizzle', 'd-freezing_rain', 'd-thunder_hail', 'd-blizzard', 'd-mist', 'n-showers', 'n-snow_showers', 'n-freezing_drizzle', 'n-freezing_rain', 'n-thunder_hail', 'n-blizzard', 'n-mist', 'n-moon', 'n-moonpart', 'n-cloud', 'n-drizzle', 'n-rain_light', 'n-rain', 'n-snow', 'n-sleet', 'n-storm'].map((n) => `wx-${n}.webp`),
 ];
 
 function fail(msg) {

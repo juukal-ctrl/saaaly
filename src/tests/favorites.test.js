@@ -118,7 +118,7 @@ test('toggleHome: koti siirtyy ensimmäiseksi; toinen painallus poistaa kotimerk
 // ---------- Nykysää ----------
 
 test('codeToSym: WMO-tunnukset sovelluksen symboleiksi (kaikki tunnetut kuvakkeet)', () => {
-  const cases = { 0: 'clear', 1: 'mostly_clear', 2: 'partly_cloudy', 3: 'overcast', 45: 'fog', 48: 'fog', 51: 'drizzle', 55: 'drizzle', 56: 'sleet', 61: 'rain_light', 63: 'rain', 65: 'rain_heavy', 67: 'sleet', 71: 'snow_light', 73: 'snow', 75: 'snow_heavy', 77: 'snow_light', 80: 'rain_light', 81: 'rain', 82: 'rain_heavy', 85: 'snow_light', 86: 'snow_heavy', 95: 'thunder', 99: 'thunder' };
+  const cases = { 0: 'clear', 1: 'mostly_clear', 2: 'partly_cloudy', 3: 'overcast', 45: 'fog', 48: 'fog', 51: 'drizzle', 55: 'drizzle', 56: 'freezing_drizzle', 61: 'rain_light', 63: 'rain', 65: 'rain_heavy', 66: 'freezing_rain', 67: 'freezing_rain', 71: 'snow_light', 73: 'snow', 75: 'snow_heavy', 77: 'snow_light', 80: 'showers', 81: 'showers', 82: 'rain_heavy', 85: 'snow_showers', 86: 'snow_heavy', 95: 'thunder', 96: 'thunder_hail', 99: 'thunder_hail' };
   for (const [c, s] of Object.entries(cases)) assert.equal(codeToSym(+c), s, c);
   for (const c of [null, undefined, 'x', 42]) assert.ok(SYMBOLS[codeToSym(c)], String(c));
 });

@@ -103,14 +103,18 @@ export function codeToSym(code) {
   if (c === 3) return 'overcast';
   if (c === 45 || c === 48) return 'fog';
   if (c >= 51 && c <= 55) return 'drizzle';
-  if (c === 56 || c === 57 || c === 66 || c === 67) return 'sleet';
-  if (c === 61 || c === 80) return 'rain_light';
-  if (c === 63 || c === 81) return 'rain';
+  if (c === 56 || c === 57) return 'freezing_drizzle';
+  if (c === 66 || c === 67) return 'freezing_rain';
+  if (c === 61) return 'rain_light';
+  if (c === 63) return 'rain';
+  if (c === 80 || c === 81) return 'showers';
   if (c === 65 || c === 82) return 'rain_heavy';
-  if (c === 71 || c === 77 || c === 85) return 'snow_light';
+  if (c === 71 || c === 77) return 'snow_light';
   if (c === 73) return 'snow';
+  if (c === 85) return 'snow_showers';
   if (c === 75 || c === 86) return 'snow_heavy';
-  if (c >= 95 && c <= 99) return 'thunder';
+  if (c === 96 || c === 99) return 'thunder_hail';
+  if (c === 95) return 'thunder';
   return 'overcast';
 }
 

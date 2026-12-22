@@ -4,10 +4,10 @@
 // (esim. pohjakartat) tallentuvat ensimmäisellä haulla ilman kyselyosaa, joten tiedostojen määrä on rajattu.
 // Sää- ja tekoälykutsut eivät kulje tämän kautta. Käännös korvaa BUILD-tunnuksen (tools/build.mjs).
 
-const BUILD = '7179e12e12';
+const BUILD = 'eece7811d5';
 const CACHE = 'saaaly-' + BUILD;
 const SHELL = ['./', 'index.html', 'crash.js', 'saaaly.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-apple-180.png', 'icon-512.png',
-  'wx-d-cloud.webp', 'wx-d-part.webp', 'wx-d-part_cloud.webp', 'wx-d-part_sun.webp', 'wx-d-drizzle.webp', 'wx-d-rain_light.webp', 'wx-d-rain.webp', 'wx-d-snow.webp', 'wx-d-sleet.webp', 'wx-d-storm.webp', 'wx-d-sun.webp', 'wx-n-cloud.webp', 'wx-n-moon.webp', 'wx-n-moonpart.webp', 'wx-n-drizzle.webp', 'wx-n-rain_light.webp', 'wx-n-rain.webp', 'wx-n-snow.webp', 'wx-n-sleet.webp', 'wx-n-storm.webp', 'trk-d.webp', 'trk-n.webp',
+  'wx-d-cloud.webp', 'wx-d-part.webp', 'wx-d-part_cloud.webp', 'wx-d-part_sun.webp', 'wx-d-drizzle.webp', 'wx-d-rain_light.webp', 'wx-d-rain.webp', 'wx-d-snow.webp', 'wx-d-sleet.webp', 'wx-d-storm.webp', 'wx-d-showers.webp', 'wx-d-snow_showers.webp', 'wx-d-freezing_drizzle.webp', 'wx-d-freezing_rain.webp', 'wx-d-thunder_hail.webp', 'wx-d-blizzard.webp', 'wx-d-mist.webp', 'wx-n-showers.webp', 'wx-n-snow_showers.webp', 'wx-n-freezing_drizzle.webp', 'wx-n-freezing_rain.webp', 'wx-n-thunder_hail.webp', 'wx-n-blizzard.webp', 'wx-n-mist.webp', 'wx-d-sun.webp', 'wx-n-cloud.webp', 'wx-n-moon.webp', 'wx-n-moonpart.webp', 'wx-n-drizzle.webp', 'wx-n-rain_light.webp', 'wx-n-rain.webp', 'wx-n-snow.webp', 'wx-n-sleet.webp', 'wx-n-storm.webp', 'trk-d.webp', 'trk-n.webp',
   'braid.webp', 'cap.webp', 'pearls.webp', 'inter-display-regular.woff', 'inter-display-medium.woff', 'inter-display-semibold.woff', 'inter-display-bold.woff'];
 const NET_TIMEOUT_MS = 3000;
 

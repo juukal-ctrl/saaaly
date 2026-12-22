@@ -62,6 +62,9 @@ function fogLines() {
   return `<g stroke="#FFFFFF" stroke-opacity=".85" stroke-width="3.2" stroke-linecap="round"><line x1="14" y1="49" x2="46" y2="49"/><line x1="22" y1="56" x2="54" y2="56"/></g>`;
 }
 
+const ice = `<line x1="18" y1="60" x2="46" y2="60" stroke="#D8ECFF" stroke-width="3.2" stroke-linecap="round"/>`;
+const windLines = `<g stroke="#FFFFFF" stroke-opacity=".8" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="50" x2="24" y2="50"/><line x1="44" y1="56" x2="56" y2="56"/></g>`;
+
 function glyph(sym, isDay) {
   const lum = isDay ? (x, y, r) => sun(x, y, r) : (x, y, r) => moon(x, y, r * 1.35);
   switch (sym) {
@@ -95,6 +98,20 @@ function glyph(sym, isDay) {
       return cloud(10, 12, 1.2, C.cloudDark) + flakes(5, 48);
     case 'thunder':
       return cloud(10, 10, 1.2, C.storm) + bolt;
+    case 'thunder_hail':
+      return cloud(10, 10, 1.2, C.storm) + bolt + flakes(3, 0, [[20, 50], [44, 50], [22, 58]]);
+    case 'showers':
+      return lum(40, 18, 8) + cloud(8, 16, 1.05, C.cloudShade) + drops(2, 45);
+    case 'snow_showers':
+      return lum(40, 18, 8) + cloud(8, 16, 1.05, C.cloudShade) + flakes(2, 0, [[23, 50], [36, 52]]);
+    case 'freezing_drizzle':
+      return cloud(10, 14, 1.2, C.cloudShade) + flakes(3, 0, [[22, 48], [32, 51], [42, 48]]) + ice;
+    case 'freezing_rain':
+      return cloud(10, 14, 1.2, C.cloudShade) + drops(2) + ice;
+    case 'blizzard':
+      return cloud(10, 12, 1.2, C.cloudDark) + windLines + flakes(3, 48);
+    case 'mist':
+      return lum(40, 20, 9) + cloud(8, 18, 1.05) + fogLines();
     default:
       return cloud(10, 18, 1.2);
   }
@@ -123,6 +140,13 @@ const KEY3D = {
   snow: ['snow', 'snow'],
   snow_heavy: ['snow', 'snow'],
   thunder: ['storm', 'storm'],
+  thunder_hail: ['thunder_hail', 'thunder_hail'],
+  showers: ['showers', 'showers'],
+  snow_showers: ['snow_showers', 'snow_showers'],
+  freezing_drizzle: ['freezing_drizzle', 'freezing_drizzle'],
+  freezing_rain: ['freezing_rain', 'freezing_rain'],
+  blizzard: ['blizzard', 'blizzard'],
+  mist: ['mist', 'mist'],
 };
 
 /** Kuvakkeen avain 3D-kuvalle, esim. "d-sun" tai "n-moonpart". */

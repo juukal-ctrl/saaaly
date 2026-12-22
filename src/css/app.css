@@ -2180,6 +2180,13 @@ input.secret {
 .wx-d-snow { background-image: url(../icons/wx-d-snow.webp); }
 .wx-d-sleet { background-image: url(../icons/wx-d-sleet.webp); }
 .wx-d-storm { background-image: url(../icons/wx-d-storm.webp); }
+.wx-d-showers { background-image: url(../icons/wx-d-showers.webp); }
+.wx-d-snow_showers { background-image: url(../icons/wx-d-snow_showers.webp); }
+.wx-d-freezing_drizzle { background-image: url(../icons/wx-d-freezing_drizzle.webp); }
+.wx-d-freezing_rain { background-image: url(../icons/wx-d-freezing_rain.webp); }
+.wx-d-thunder_hail { background-image: url(../icons/wx-d-thunder_hail.webp); }
+.wx-d-blizzard { background-image: url(../icons/wx-d-blizzard.webp); }
+.wx-d-mist { background-image: url(../icons/wx-d-mist.webp); }
 .wx-n-moon { background-image: url(../icons/wx-n-moon.webp); }
 .wx-n-moonpart { background-image: url(../icons/wx-n-moonpart.webp); }
 .wx-n-cloud { background-image: url(../icons/wx-n-cloud.webp); }
@@ -2189,6 +2196,13 @@ input.secret {
 .wx-n-snow { background-image: url(../icons/wx-n-snow.webp); }
 .wx-n-sleet { background-image: url(../icons/wx-n-sleet.webp); }
 .wx-n-storm { background-image: url(../icons/wx-n-storm.webp); }
+.wx-n-showers { background-image: url(../icons/wx-n-showers.webp); }
+.wx-n-snow_showers { background-image: url(../icons/wx-n-snow_showers.webp); }
+.wx-n-freezing_drizzle { background-image: url(../icons/wx-n-freezing_drizzle.webp); }
+.wx-n-freezing_rain { background-image: url(../icons/wx-n-freezing_rain.webp); }
+.wx-n-thunder_hail { background-image: url(../icons/wx-n-thunder_hail.webp); }
+.wx-n-blizzard { background-image: url(../icons/wx-n-blizzard.webp); }
+.wx-n-mist { background-image: url(../icons/wx-n-mist.webp); }
 
 /* Sumu: pilven alle pehmeät helmiäisraidat */
 .wx3-fog::before,

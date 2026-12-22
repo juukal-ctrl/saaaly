@@ -13,8 +13,8 @@
 import { fmtAmount, fmtAmountShort, cap } from './util.js';
 
 const WD = ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'];
-const SEV = ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'fog', 'drizzle', 'rain_light', 'snow_light', 'sleet', 'rain', 'snow', 'rain_heavy', 'snow_heavy', 'thunder'];
-const NAMES = { clear: 'selkeää', mostly_clear: 'enimmäkseen selkeää', partly_cloudy: 'puolipilvistä', mostly_cloudy: 'enimmäkseen pilvistä', overcast: 'pilvistä', fog: 'sumua', drizzle: 'tihkua', rain_light: 'heikkoa vesisadetta', rain: 'vesisadetta', rain_heavy: 'kovaa vesisadetta', sleet: 'räntää', snow_light: 'heikkoa lumisadetta', snow: 'lumisadetta', snow_heavy: 'kovaa lumisadetta', thunder: 'ukkosta' };
+const SEV = ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'mist', 'fog', 'drizzle', 'rain_light', 'showers', 'snow_light', 'snow_showers', 'sleet', 'rain', 'snow', 'freezing_drizzle', 'rain_heavy', 'snow_heavy', 'freezing_rain', 'blizzard', 'thunder', 'thunder_hail'];
+const NAMES = { clear: 'selkeää', mostly_clear: 'enimmäkseen selkeää', partly_cloudy: 'puolipilvistä', mostly_cloudy: 'enimmäkseen pilvistä', overcast: 'pilvistä', fog: 'sumua', drizzle: 'tihkua', rain_light: 'heikkoa vesisadetta', rain: 'vesisadetta', rain_heavy: 'kovaa vesisadetta', sleet: 'räntää', snow_light: 'heikkoa lumisadetta', snow: 'lumisadetta', snow_heavy: 'kovaa lumisadetta', thunder: 'ukkosta', thunder_hail: 'ukkosta ja rakeita', showers: 'sadekuuroja', snow_showers: 'lumikuuroja', freezing_drizzle: 'jäätävää tihkua', freezing_rain: 'jäätävää sadetta', blizzard: 'lumipyryä', mist: 'utua' };
 const COMPASS = ['pohjoisesta', 'koillisesta', 'idästä', 'kaakosta', 'etelästä', 'lounaasta', 'lännestä', 'luoteesta'];
 
 export const RANGES = {

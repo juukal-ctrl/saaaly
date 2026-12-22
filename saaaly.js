@@ -382,6 +382,7 @@ const HOURLY = [
   'shortwave_radiation',
   'precipitation_probability',
   'uv_index',
+  'visibility',
 ];
 
 // Open-Meteo merkitsee nämä suureet tunnin LOPPUUN ("preceding hour"): arvo aikaleimalla 14:00 koskee väliä 13–14.
@@ -800,6 +801,8 @@ const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
 const FRZ_CODES = new Set([56, 57, 66, 67]); // jäätävä tihku ja jäätävä vesisade: ei räntää, vaan jäätävää vettä
 const THUNDER_CODES = new Set([95, 96, 99]);
 const FOG_CODES = new Set([45, 48]);
+const HAIL_CODES = new Set([96, 99]); // ukkonen ja rakeita
+const SHOWER_CODES = new Set([80, 81, 82, 85, 86]); // kuurosateet
 
 const SYMBOLS = {
   clear: 'Selkeää',
@@ -817,6 +820,13 @@ const SYMBOLS = {
   snow: 'Lumisadetta',
   snow_heavy: 'Kovaa lumisadetta',
   thunder: 'Ukkosta',
+  thunder_hail: 'Ukkosta ja rakeita',
+  showers: 'Sadekuuroja',
+  snow_showers: 'Lumikuuroja',
+  freezing_drizzle: 'Jäätävää tihkua',
+  freezing_rain: 'Jäätävää sadetta',
+  blizzard: 'Lumipyryä',
+  mist: 'Utua',
 };
 
 // ---------- Tilastoapurit ----------
@@ -935,15 +945,26 @@ function cloudSymbol(cloud) {
   return 'overcast';
 }
 
-function pickSymbol({ precip, cloud, snowShare = 0, thunderShare = 0, fogShare = 0, rawPrecip = 0 }) {
-  if (thunderShare >= 0.34 && Math.max(precip, rawPrecip) >= 0.05) return 'thunder';
+// Näkyvyysrajat (m): sumu alle 1 km (WMO), utu 1–3 km kostealla säällä. Lumipyry: lumisade ja kova tuuli tai puuskat.
+const FOG_VIS = 1000;
+const MIST_VIS = 3000;
+function pickSymbol({ precip, cloud, snowShare = 0, thunderShare = 0, fogShare = 0, rawPrecip = 0, hailShare = 0, showerShare = 0, frzShare = 0, temp = null, vis = null, hum = null, wind = 0, gust = 0 }) {
+  if (thunderShare >= 0.34 && Math.max(precip, rawPrecip) >= 0.05) return hailShare >= 0.34 ? 'thunder_hail' : 'thunder';
   if (precip >= 0.1) {
-    if (snowShare >= 0.6) return precip < 0.3 ? 'snow_light' : precip < 1.5 ? 'snow' : 'snow_heavy';
+    if (snowShare >= 0.6) {
+      if (precip >= 0.3 && (wind >= 10 || gust >= 15)) return 'blizzard';
+      if (showerShare >= 0.5 && cloud < 85 && precip < 1.5) return 'snow_showers';
+      return precip < 0.3 ? 'snow_light' : precip < 1.5 ? 'snow' : 'snow_heavy';
+    }
     if (snowShare >= 0.25) return 'sleet';
+    // Jäätävä sade: mallit sanovat niin, tai vesi sataa selvästi pakkasen puolelle
+    if (frzShare >= 0.34 || (temp != null && temp <= -0.5)) return precip < 0.25 ? 'freezing_drizzle' : 'freezing_rain';
+    if (showerShare >= 0.5 && cloud < 85 && precip < 2.5) return 'showers';
     if (precip < 0.25) return 'drizzle';
     return precip < 0.8 ? 'rain_light' : precip < 2.5 ? 'rain' : 'rain_heavy';
   }
-  if (fogShare >= 0.5) return 'fog';
+  if (fogShare >= 0.5 || (vis != null && vis < FOG_VIS)) return 'fog';
+  if (vis != null && vis < MIST_VIS && (hum == null || hum >= 80)) return 'mist';
   return cloudSymbol(cloud);
 }
 
@@ -951,14 +972,23 @@ function dailySymbol(all, day, pwin) {
   const precip = all.reduce((a, h) => a + h.precip, 0);
   const wetHours = all.filter((h) => h.precip >= 0.1).length;
   // Ukkonen: vähintään kaksi tuntia, joissa puolet malleista ennustaa ukkosta, tai yksi tunti, jossa 3/4 mallista
-  if (all.filter((h) => h.thunderShare >= 0.5).length >= 2 || all.some((h) => h.thunderShare >= 0.75)) return 'thunder';
+  const count = (s) => all.filter((h) => h.sym === s).length;
+  if (all.filter((h) => h.thunderShare >= 0.5).length >= 2 || all.some((h) => h.thunderShare >= 0.75)) return count('thunder_hail') >= 1 ? 'thunder_hail' : 'thunder';
   if (precip >= 0.8 && wetHours >= 2 && (pwin == null || pwin >= 0.5)) {
     const snowShare = all.reduce((a, h) => a + h.precip * h.snowShare, 0) / precip;
-    if (snowShare >= 0.6) return precip < 1.5 ? 'snow_light' : precip < 5 ? 'snow' : 'snow_heavy';
+    const wetSyms = all.filter((h) => h.precip >= 0.1).length || 1;
+    if (snowShare >= 0.6) {
+      if (count('blizzard') >= 2) return 'blizzard';
+      if (count('snow_showers') / wetSyms >= 0.5 && precip < 5) return 'snow_showers';
+      return precip < 1.5 ? 'snow_light' : precip < 5 ? 'snow' : 'snow_heavy';
+    }
     if (snowShare >= 0.25) return 'sleet';
+    if (count('freezing_rain') + count('freezing_drizzle') >= 2) return 'freezing_rain';
+    if (count('showers') / wetSyms >= 0.5 && precip < 8) return 'showers';
     return precip < 2 ? 'rain_light' : precip < 8 ? 'rain' : 'rain_heavy';
   }
   if (day.filter((h) => h.sym === 'fog').length / day.length >= 0.5) return 'fog';
+  if (day.filter((h) => h.sym === 'fog' || h.sym === 'mist').length / day.length >= 0.5) return 'mist';
   return cloudSymbol(median(day.map((h) => h.cloud ?? 50)));
 }
 
@@ -1084,6 +1114,14 @@ function blendForecast(results, { nowMs } = {}) {
     const thunderShare = share(THUNDER_CODES);
     const fogShare = share(FOG_CODES);
     const frzShare = share(FRZ_CODES);
+    const hailShare = share(HAIL_CODES);
+    // Kuurojen osuus sateisista malleista
+    const wetCodes = codeItems.filter((x) => x.v >= 50);
+    const wetCodeW = wetCodes.reduce((a, x) => a + x.w, 0);
+    const showerShare = wetCodeW ? wetCodes.filter((x) => SHOWER_CODES.has(x.v)).reduce((a, x) => a + x.w, 0) / wetCodeW : 0;
+    // Näkyvyys: vain osa malleista antaa sen; mediaani, kun vähintään kaksi mallia antaa arvon
+    const visItems = get('visibility').filter((x) => x.v >= 0);
+    const vis = visItems.length >= 2 ? wMedian(visItems) : null;
 
     // Sadesymboli vain, kun sade on todennäköisempää kuin ei (pop >= 0,5); sateen voimakkuus on sateisten mallien keskiarvo
     const symPrecip = pop >= 0.5 ? Math.max(precipWet, precip, 0.1) : 0;
@@ -1118,7 +1156,8 @@ function blendForecast(results, { nowMs } = {}) {
       snowShare,
       thunderShare,
       frzShare,
-      sym: pickSymbol({ precip: symPrecip, cloud, snowShare, thunderShare, fogShare, rawPrecip: precip }),
+      vis,
+      sym: pickSymbol({ precip: symPrecip, cloud, snowShare, thunderShare, fogShare, rawPrecip: precip, hailShare, showerShare, frzShare, temp: T.value, vis, hum: HUM.value, wind: WIND.value ?? 0, gust: gust ?? 0 }),
       showers: pop >= 0.25 && pop < 0.5 && precip >= 0.05,
       isDay,
       spread: T.spread,
@@ -1584,7 +1623,7 @@ function describeDay(fc, date, nowMs) {
   out.push(`Tuuli enimmillään ${fmtNum(d.wind)} m/s, puuskissa ${fmtNum(d.gust)} m/s.`);
   return out;
 }
-return { SYMBOLS, median, wMedian, wMean, wQuantile, combine, phaseShare, windowPopPm, cloudSymbol, pickSymbol, blendForecast, nowPosition, snapshot, modelRows, modelSeries, modelWindow, modelDaily, confidence, popPct, popText, rainSpansFrom, wetSpans, hh, endHour, whenLabel, spanLabel, describeNow, describeHour, describeDay };
+return { SYMBOLS, median, wMedian, wMean, wQuantile, combine, phaseShare, windowPopPm, cloudSymbol, FOG_VIS, MIST_VIS, pickSymbol, blendForecast, nowPosition, snapshot, modelRows, modelSeries, modelWindow, modelDaily, confidence, popPct, popText, rainSpansFrom, wetSpans, hh, endHour, whenLabel, spanLabel, describeNow, describeHour, describeDay };
 })();
 
 // ---- geo.js ----
@@ -2908,8 +2947,8 @@ __m['meteogram'] = (() => {
 const { fmtAmount, fmtAmountShort, cap } = __m['util'];
 
 const WD = ['su', 'ma', 'ti', 'ke', 'to', 'pe', 'la'];
-const SEV = ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'fog', 'drizzle', 'rain_light', 'snow_light', 'sleet', 'rain', 'snow', 'rain_heavy', 'snow_heavy', 'thunder'];
-const NAMES = { clear: 'selkeää', mostly_clear: 'enimmäkseen selkeää', partly_cloudy: 'puolipilvistä', mostly_cloudy: 'enimmäkseen pilvistä', overcast: 'pilvistä', fog: 'sumua', drizzle: 'tihkua', rain_light: 'heikkoa vesisadetta', rain: 'vesisadetta', rain_heavy: 'kovaa vesisadetta', sleet: 'räntää', snow_light: 'heikkoa lumisadetta', snow: 'lumisadetta', snow_heavy: 'kovaa lumisadetta', thunder: 'ukkosta' };
+const SEV = ['clear', 'mostly_clear', 'partly_cloudy', 'mostly_cloudy', 'overcast', 'mist', 'fog', 'drizzle', 'rain_light', 'showers', 'snow_light', 'snow_showers', 'sleet', 'rain', 'snow', 'freezing_drizzle', 'rain_heavy', 'snow_heavy', 'freezing_rain', 'blizzard', 'thunder', 'thunder_hail'];
+const NAMES = { clear: 'selkeää', mostly_clear: 'enimmäkseen selkeää', partly_cloudy: 'puolipilvistä', mostly_cloudy: 'enimmäkseen pilvistä', overcast: 'pilvistä', fog: 'sumua', drizzle: 'tihkua', rain_light: 'heikkoa vesisadetta', rain: 'vesisadetta', rain_heavy: 'kovaa vesisadetta', sleet: 'räntää', snow_light: 'heikkoa lumisadetta', snow: 'lumisadetta', snow_heavy: 'kovaa lumisadetta', thunder: 'ukkosta', thunder_hail: 'ukkosta ja rakeita', showers: 'sadekuuroja', snow_showers: 'lumikuuroja', freezing_drizzle: 'jäätävää tihkua', freezing_rain: 'jäätävää sadetta', blizzard: 'lumipyryä', mist: 'utua' };
 const COMPASS = ['pohjoisesta', 'koillisesta', 'idästä', 'kaakosta', 'etelästä', 'lounaasta', 'lännestä', 'luoteesta'];
 
 const RANGES = {
@@ -5722,8 +5761,8 @@ function hoursHeadline(fc, nowMs, nowcast = null) {
 
 // ---------- Viikko ----------
 
-const isWetDay = (d) => /rain|drizzle|sleet|snow|thunder/.test(d.sym) || d.precip >= 1;
-const kindOfDay = (d) => (/snow/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
+const isWetDay = (d) => /rain|drizzle|showers|sleet|snow|blizzard|thunder/.test(d.sym) || d.precip >= 1;
+const kindOfDay = (d) => (/snow|blizzard/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
 
 /** Viikon otsikko: lämpötilan suunta ja sateet. days: fc.days (7 ensimmäistä). */
 function weekHeadline(days, today) {
@@ -7879,7 +7918,7 @@ function trim(w) {
 
 // ---------- Tunnusluvut aikaväliltä ----------
 
-const WET_SYMS = new Set(['drizzle', 'rain_light', 'rain', 'rain_heavy', 'sleet', 'snow_light', 'snow', 'snow_heavy', 'thunder']);
+const WET_SYMS = new Set(['drizzle', 'rain_light', 'rain', 'rain_heavy', 'showers', 'freezing_drizzle', 'freezing_rain', 'sleet', 'snow_light', 'snow', 'snow_showers', 'snow_heavy', 'blizzard', 'thunder', 'thunder_hail']);
 
 function facts(fc, from, to) {
   const hs = fc.hours.slice(from, to + 1);
@@ -7938,7 +7977,8 @@ function facts(fc, from, to) {
   // Yleisin sääsymboli; sade voittaa, jos sitä on vähintään neljänneksellä tunneista
   const wet = Object.entries(symCount).filter(([s]) => WET_SYMS.has(s)).sort((a, b) => b[1] - a[1]);
   const wetN = wet.reduce((a, [, c]) => a + c, 0);
-  if (symCount.thunder) f.sym = 'thunder';
+  if (symCount.thunder_hail) f.sym = 'thunder_hail';
+  else if (symCount.thunder) f.sym = 'thunder';
   else if (wet.length && wetN >= Math.max(2, n * 0.25)) f.sym = wet[0][0];
   else f.sym = Object.entries(symCount).filter(([s]) => !WET_SYMS.has(s)).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'overcast';
   return f;
@@ -10801,6 +10841,9 @@ function fogLines() {
   return `<g stroke="#FFFFFF" stroke-opacity=".85" stroke-width="3.2" stroke-linecap="round"><line x1="14" y1="49" x2="46" y2="49"/><line x1="22" y1="56" x2="54" y2="56"/></g>`;
 }
 
+const ice = `<line x1="18" y1="60" x2="46" y2="60" stroke="#D8ECFF" stroke-width="3.2" stroke-linecap="round"/>`;
+const windLines = `<g stroke="#FFFFFF" stroke-opacity=".8" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="50" x2="24" y2="50"/><line x1="44" y1="56" x2="56" y2="56"/></g>`;
+
 function glyph(sym, isDay) {
   const lum = isDay ? (x, y, r) => sun(x, y, r) : (x, y, r) => moon(x, y, r * 1.35);
   switch (sym) {
@@ -10834,6 +10877,20 @@ function glyph(sym, isDay) {
       return cloud(10, 12, 1.2, C.cloudDark) + flakes(5, 48);
     case 'thunder':
       return cloud(10, 10, 1.2, C.storm) + bolt;
+    case 'thunder_hail':
+      return cloud(10, 10, 1.2, C.storm) + bolt + flakes(3, 0, [[20, 50], [44, 50], [22, 58]]);
+    case 'showers':
+      return lum(40, 18, 8) + cloud(8, 16, 1.05, C.cloudShade) + drops(2, 45);
+    case 'snow_showers':
+      return lum(40, 18, 8) + cloud(8, 16, 1.05, C.cloudShade) + flakes(2, 0, [[23, 50], [36, 52]]);
+    case 'freezing_drizzle':
+      return cloud(10, 14, 1.2, C.cloudShade) + flakes(3, 0, [[22, 48], [32, 51], [42, 48]]) + ice;
+    case 'freezing_rain':
+      return cloud(10, 14, 1.2, C.cloudShade) + drops(2) + ice;
+    case 'blizzard':
+      return cloud(10, 12, 1.2, C.cloudDark) + windLines + flakes(3, 48);
+    case 'mist':
+      return lum(40, 20, 9) + cloud(8, 18, 1.05) + fogLines();
     default:
       return cloud(10, 18, 1.2);
   }
@@ -10862,6 +10919,13 @@ const KEY3D = {
   snow: ['snow', 'snow'],
   snow_heavy: ['snow', 'snow'],
   thunder: ['storm', 'storm'],
+  thunder_hail: ['thunder_hail', 'thunder_hail'],
+  showers: ['showers', 'showers'],
+  snow_showers: ['snow_showers', 'snow_showers'],
+  freezing_drizzle: ['freezing_drizzle', 'freezing_drizzle'],
+  freezing_rain: ['freezing_rain', 'freezing_rain'],
+  blizzard: ['blizzard', 'blizzard'],
+  mist: ['mist', 'mist'],
 };
 
 /** Kuvakkeen avain 3D-kuvalle, esim. "d-sun" tai "n-moonpart". */
@@ -10987,14 +11051,18 @@ function codeToSym(code) {
   if (c === 3) return 'overcast';
   if (c === 45 || c === 48) return 'fog';
   if (c >= 51 && c <= 55) return 'drizzle';
-  if (c === 56 || c === 57 || c === 66 || c === 67) return 'sleet';
-  if (c === 61 || c === 80) return 'rain_light';
-  if (c === 63 || c === 81) return 'rain';
+  if (c === 56 || c === 57) return 'freezing_drizzle';
+  if (c === 66 || c === 67) return 'freezing_rain';
+  if (c === 61) return 'rain_light';
+  if (c === 63) return 'rain';
+  if (c === 80 || c === 81) return 'showers';
   if (c === 65 || c === 82) return 'rain_heavy';
-  if (c === 71 || c === 77 || c === 85) return 'snow_light';
+  if (c === 71 || c === 77) return 'snow_light';
   if (c === 73) return 'snow';
+  if (c === 85) return 'snow_showers';
   if (c === 75 || c === 86) return 'snow_heavy';
-  if (c >= 95 && c <= 99) return 'thunder';
+  if (c === 96 || c === 99) return 'thunder_hail';
+  if (c === 95) return 'thunder';
   return 'overcast';
 }
 
@@ -11616,7 +11684,7 @@ function weekPageHtml({ fc, nowMs, open = null, air = null, long = null, longSta
     const width = Math.max(0, pos(d.tmax) - left);
     const name = k === 0 ? 'Tänään' : cap(weekday(d.date));
     const sub = k === 0 ? `${weekday(d.date)} ${fmtDM(d.date)}` : fmtDM(d.date);
-    const wetSym = /rain|drizzle|sleet|snow|thunder/.test(d.sym);
+    const wetSym = /rain|drizzle|showers|sleet|snow|blizzard|thunder/.test(d.sym);
     const rain = wetSym && d.precip >= 0.1 ? fmtAmountShort(d.precip, d.snowShare) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
     const slip = daySlippery(fc, d);
     const expanded = open === d.date;
@@ -14757,8 +14825,8 @@ const { createMapView } = __m['mapview'];
 const { FOREIGN_CITIES, fold } = __m['gazetteer'];
 const { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } = __m['favorites'];
 
-const VERSION = '1.9.4';
-const BUILD = '7179e12e12'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
+const VERSION = '1.9.5';
+const BUILD = 'eece7811d5'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
 // ---------- Ympäristö ----------
@@ -15567,7 +15635,7 @@ function skyStateFor() {
     wind: h.wind || 0,
     windDir: h.dir ?? 225,
     thunder: h.thunderShare >= 0.34 && h.precip >= 0.05 ? 1 : 0,
-    fog: h.sym === 'fog' ? 0.85 : 0,
+    fog: h.sym === 'fog' ? 0.85 : h.sym === 'mist' ? 0.45 : 0,
   };
 }
 

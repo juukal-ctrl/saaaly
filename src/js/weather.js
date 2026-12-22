@@ -24,6 +24,7 @@ export const HOURLY = [
   'shortwave_radiation',
   'precipitation_probability',
   'uv_index',
+  'visibility',
 ];
 
 // Open-Meteo merkitsee nämä suureet tunnin LOPPUUN ("preceding hour"): arvo aikaleimalla 14:00 koskee väliä 13–14.

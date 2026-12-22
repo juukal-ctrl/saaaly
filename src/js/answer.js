@@ -282,7 +282,7 @@ function trim(w) {
 
 // ---------- Tunnusluvut aikaväliltä ----------
 
-const WET_SYMS = new Set(['drizzle', 'rain_light', 'rain', 'rain_heavy', 'sleet', 'snow_light', 'snow', 'snow_heavy', 'thunder']);
+const WET_SYMS = new Set(['drizzle', 'rain_light', 'rain', 'rain_heavy', 'showers', 'freezing_drizzle', 'freezing_rain', 'sleet', 'snow_light', 'snow', 'snow_showers', 'snow_heavy', 'blizzard', 'thunder', 'thunder_hail']);
 
 export function facts(fc, from, to) {
   const hs = fc.hours.slice(from, to + 1);
@@ -341,7 +341,8 @@ export function facts(fc, from, to) {
   // Yleisin sääsymboli; sade voittaa, jos sitä on vähintään neljänneksellä tunneista
   const wet = Object.entries(symCount).filter(([s]) => WET_SYMS.has(s)).sort((a, b) => b[1] - a[1]);
   const wetN = wet.reduce((a, [, c]) => a + c, 0);
-  if (symCount.thunder) f.sym = 'thunder';
+  if (symCount.thunder_hail) f.sym = 'thunder_hail';
+  else if (symCount.thunder) f.sym = 'thunder';
   else if (wet.length && wetN >= Math.max(2, n * 0.25)) f.sym = wet[0][0];
   else f.sym = Object.entries(symCount).filter(([s]) => !WET_SYMS.has(s)).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'overcast';
   return f;

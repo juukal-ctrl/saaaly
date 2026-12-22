@@ -2180,6 +2180,13 @@ input.secret {
 .wx-d-snow { background-image: url(wx-d-snow.webp); }
 .wx-d-sleet { background-image: url(wx-d-sleet.webp); }
 .wx-d-storm { background-image: url(wx-d-storm.webp); }
+.wx-d-showers { background-image: url(wx-d-showers.webp); }
+.wx-d-snow_showers { background-image: url(wx-d-snow_showers.webp); }
+.wx-d-freezing_drizzle { background-image: url(wx-d-freezing_drizzle.webp); }
+.wx-d-freezing_rain { background-image: url(wx-d-freezing_rain.webp); }
+.wx-d-thunder_hail { background-image: url(wx-d-thunder_hail.webp); }
+.wx-d-blizzard { background-image: url(wx-d-blizzard.webp); }
+.wx-d-mist { background-image: url(wx-d-mist.webp); }
 .wx-n-moon { background-image: url(wx-n-moon.webp); }
 .wx-n-moonpart { background-image: url(wx-n-moonpart.webp); }
 .wx-n-cloud { background-image: url(wx-n-cloud.webp); }
@@ -2189,6 +2196,13 @@ input.secret {
 .wx-n-snow { background-image: url(wx-n-snow.webp); }
 .wx-n-sleet { background-image: url(wx-n-sleet.webp); }
 .wx-n-storm { background-image: url(wx-n-storm.webp); }
+.wx-n-showers { background-image: url(wx-n-showers.webp); }
+.wx-n-snow_showers { background-image: url(wx-n-snow_showers.webp); }
+.wx-n-freezing_drizzle { background-image: url(wx-n-freezing_drizzle.webp); }
+.wx-n-freezing_rain { background-image: url(wx-n-freezing_rain.webp); }
+.wx-n-thunder_hail { background-image: url(wx-n-thunder_hail.webp); }
+.wx-n-blizzard { background-image: url(wx-n-blizzard.webp); }
+.wx-n-mist { background-image: url(wx-n-mist.webp); }
 
 /* Sumu: pilven alle pehmeät helmiäisraidat */
 .wx3-fog::before,

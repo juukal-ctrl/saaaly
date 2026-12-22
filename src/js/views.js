@@ -555,7 +555,7 @@ export function weekPageHtml({ fc, nowMs, open = null, air = null, long = null, 
     const width = Math.max(0, pos(d.tmax) - left);
     const name = k === 0 ? 'Tänään' : cap(weekday(d.date));
     const sub = k === 0 ? `${weekday(d.date)} ${fmtDM(d.date)}` : fmtDM(d.date);
-    const wetSym = /rain|drizzle|sleet|snow|thunder/.test(d.sym);
+    const wetSym = /rain|drizzle|showers|sleet|snow|blizzard|thunder/.test(d.sym);
     const rain = wetSym && d.precip >= 0.1 ? fmtAmountShort(d.precip, d.snowShare) : d.precip >= 0.5 && (d.pwin ?? 0) >= 0.2 ? `${Math.round((d.pwin ?? 0) * 10) * 10} %` : '';
     const slip = daySlippery(fc, d);
     const expanded = open === d.date;

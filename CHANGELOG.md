@@ -1,5 +1,16 @@
 # Muutosloki
 
+## 1.9.5 – Kaikki sääilmiöt omilla kuvakkeillaan
+
+- Sumu tunnistetaan nyt myös näkyvyydestä. Ennen sumu näkyi vain, jos puolet malleista antoi sumukoodin, ja useimmat mallit eivät anna sitä koskaan. Nyt sovellus hakee malleilta näkyvyyden: alle 1 km on sumua, 1–3 km kostealla säällä utua.
+- Uudet sääilmiöt omilla kuvakkeillaan (päivä ja yö):
+  - **Utu:** aurinko tai kuu pilvessä ja usvaraidat.
+  - **Sadekuurot ja lumikuurot:** kun mallit ennustavat kuuroja ja aurinko paistaa välillä.
+  - **Jäätävä tihku ja jäätävä sade:** jäiset pisarat ja jääriite. Tunnistetaan mallien koodeista tai vesisateesta pakkasella.
+  - **Ukkosta ja rakeita:** ukkospilvi, salama ja rakeet.
+  - **Lumipyry:** lumisade, kun tuuli on vähintään 10 m/s tai puuskat vähintään 15 m/s.
+- Suosikkien sää näyttää samat ilmiöt. Ennen jäätävä sade näkyi räntänä ja kuurot tavallisena sateena.
+
 ## 1.9.4 – Tihku näyttää tihkulta
 
 - Korjaus: sääkuvake näytti kolme isoa sadepisaraa aina kun satoi, vaikka teksti sanoi "tihkua". Nyt tihkulla on oma kuvake pienillä pisaroilla ja heikolla vesisateella kahden pisaran kuvake. Kolme isoa pisaraa jää vesisateelle, ja kova sade näkyy kuten ennenkin.

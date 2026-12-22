@@ -31,7 +31,7 @@ import { createMapView } from './mapview.js';
 import { FOREIGN_CITIES, fold } from './gazetteer.js';
 import { FAV_MAX, parseFavs, findFav, isFav, toggleFav, removeFav, toggleHome, fetchCurrent, parseWxCache, staleFavs, wxKey, samePlace } from './favorites.js';
 
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const BUILD = '__BUILD__'; // korvataan julkaisussa (tools/build.mjs); kehityspuussa paikanvaraaja
 const SCHEMA = 1; // tallennetun datan rakenne; kasvata, kun avaimia muutetaan epäyhteensopivasti
 
@@ -841,7 +841,7 @@ function skyStateFor() {
     wind: h.wind || 0,
     windDir: h.dir ?? 225,
     thunder: h.thunderShare >= 0.34 && h.precip >= 0.05 ? 1 : 0,
-    fog: h.sym === 'fog' ? 0.85 : 0,
+    fog: h.sym === 'fog' ? 0.85 : h.sym === 'mist' ? 0.45 : 0,
   };
 }
 

@@ -331,8 +331,8 @@ export function hoursHeadline(fc, nowMs, nowcast = null) {
 
 // ---------- Viikko ----------
 
-const isWetDay = (d) => /rain|drizzle|sleet|snow|thunder/.test(d.sym) || d.precip >= 1;
-const kindOfDay = (d) => (/snow/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
+const isWetDay = (d) => /rain|drizzle|showers|sleet|snow|blizzard|thunder/.test(d.sym) || d.precip >= 1;
+const kindOfDay = (d) => (/snow|blizzard/.test(d.sym) ? 'snow' : /sleet/.test(d.sym) ? 'sleet' : 'rain');
 
 /** Viikon otsikko: lämpötilan suunta ja sateet. days: fc.days (7 ensimmäistä). */
 export function weekHeadline(days, today) {

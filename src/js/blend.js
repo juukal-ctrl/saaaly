@@ -10,6 +10,8 @@ const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
 const FRZ_CODES = new Set([56, 57, 66, 67]); // jäätävä tihku ja jäätävä vesisade: ei räntää, vaan jäätävää vettä
 const THUNDER_CODES = new Set([95, 96, 99]);
 const FOG_CODES = new Set([45, 48]);
+const HAIL_CODES = new Set([96, 99]); // ukkonen ja rakeita
+const SHOWER_CODES = new Set([80, 81, 82, 85, 86]); // kuurosateet
 
 export const SYMBOLS = {
   clear: 'Selkeää',
@@ -27,6 +29,13 @@ export const SYMBOLS = {
   snow: 'Lumisadetta',
   snow_heavy: 'Kovaa lumisadetta',
   thunder: 'Ukkosta',
+  thunder_hail: 'Ukkosta ja rakeita',
+  showers: 'Sadekuuroja',
+  snow_showers: 'Lumikuuroja',
+  freezing_drizzle: 'Jäätävää tihkua',
+  freezing_rain: 'Jäätävää sadetta',
+  blizzard: 'Lumipyryä',
+  mist: 'Utua',
 };
 
 // ---------- Tilastoapurit ----------
@@ -145,15 +154,26 @@ export function cloudSymbol(cloud) {
   return 'overcast';
 }
 
-export function pickSymbol({ precip, cloud, snowShare = 0, thunderShare = 0, fogShare = 0, rawPrecip = 0 }) {
-  if (thunderShare >= 0.34 && Math.max(precip, rawPrecip) >= 0.05) return 'thunder';
+// Näkyvyysrajat (m): sumu alle 1 km (WMO), utu 1–3 km kostealla säällä. Lumipyry: lumisade ja kova tuuli tai puuskat.
+export const FOG_VIS = 1000;
+export const MIST_VIS = 3000;
+export function pickSymbol({ precip, cloud, snowShare = 0, thunderShare = 0, fogShare = 0, rawPrecip = 0, hailShare = 0, showerShare = 0, frzShare = 0, temp = null, vis = null, hum = null, wind = 0, gust = 0 }) {
+  if (thunderShare >= 0.34 && Math.max(precip, rawPrecip) >= 0.05) return hailShare >= 0.34 ? 'thunder_hail' : 'thunder';
   if (precip >= 0.1) {
-    if (snowShare >= 0.6) return precip < 0.3 ? 'snow_light' : precip < 1.5 ? 'snow' : 'snow_heavy';
+    if (snowShare >= 0.6) {
+      if (precip >= 0.3 && (wind >= 10 || gust >= 15)) return 'blizzard';
+      if (showerShare >= 0.5 && cloud < 85 && precip < 1.5) return 'snow_showers';
+      return precip < 0.3 ? 'snow_light' : precip < 1.5 ? 'snow' : 'snow_heavy';
+    }
     if (snowShare >= 0.25) return 'sleet';
+    // Jäätävä sade: mallit sanovat niin, tai vesi sataa selvästi pakkasen puolelle
+    if (frzShare >= 0.34 || (temp != null && temp <= -0.5)) return precip < 0.25 ? 'freezing_drizzle' : 'freezing_rain';
+    if (showerShare >= 0.5 && cloud < 85 && precip < 2.5) return 'showers';
     if (precip < 0.25) return 'drizzle';
     return precip < 0.8 ? 'rain_light' : precip < 2.5 ? 'rain' : 'rain_heavy';
   }
-  if (fogShare >= 0.5) return 'fog';
+  if (fogShare >= 0.5 || (vis != null && vis < FOG_VIS)) return 'fog';
+  if (vis != null && vis < MIST_VIS && (hum == null || hum >= 80)) return 'mist';
   return cloudSymbol(cloud);
 }
 
@@ -161,14 +181,23 @@ function dailySymbol(all, day, pwin) {
   const precip = all.reduce((a, h) => a + h.precip, 0);
   const wetHours = all.filter((h) => h.precip >= 0.1).length;
   // Ukkonen: vähintään kaksi tuntia, joissa puolet malleista ennustaa ukkosta, tai yksi tunti, jossa 3/4 mallista
-  if (all.filter((h) => h.thunderShare >= 0.5).length >= 2 || all.some((h) => h.thunderShare >= 0.75)) return 'thunder';
+  const count = (s) => all.filter((h) => h.sym === s).length;
+  if (all.filter((h) => h.thunderShare >= 0.5).length >= 2 || all.some((h) => h.thunderShare >= 0.75)) return count('thunder_hail') >= 1 ? 'thunder_hail' : 'thunder';
   if (precip >= 0.8 && wetHours >= 2 && (pwin == null || pwin >= 0.5)) {
     const snowShare = all.reduce((a, h) => a + h.precip * h.snowShare, 0) / precip;
-    if (snowShare >= 0.6) return precip < 1.5 ? 'snow_light' : precip < 5 ? 'snow' : 'snow_heavy';
+    const wetSyms = all.filter((h) => h.precip >= 0.1).length || 1;
+    if (snowShare >= 0.6) {
+      if (count('blizzard') >= 2) return 'blizzard';
+      if (count('snow_showers') / wetSyms >= 0.5 && precip < 5) return 'snow_showers';
+      return precip < 1.5 ? 'snow_light' : precip < 5 ? 'snow' : 'snow_heavy';
+    }
     if (snowShare >= 0.25) return 'sleet';
+    if (count('freezing_rain') + count('freezing_drizzle') >= 2) return 'freezing_rain';
+    if (count('showers') / wetSyms >= 0.5 && precip < 8) return 'showers';
     return precip < 2 ? 'rain_light' : precip < 8 ? 'rain' : 'rain_heavy';
   }
   if (day.filter((h) => h.sym === 'fog').length / day.length >= 0.5) return 'fog';
+  if (day.filter((h) => h.sym === 'fog' || h.sym === 'mist').length / day.length >= 0.5) return 'mist';
   return cloudSymbol(median(day.map((h) => h.cloud ?? 50)));
 }
 
@@ -294,6 +323,14 @@ export function blendForecast(results, { nowMs } = {}) {
     const thunderShare = share(THUNDER_CODES);
     const fogShare = share(FOG_CODES);
     const frzShare = share(FRZ_CODES);
+    const hailShare = share(HAIL_CODES);
+    // Kuurojen osuus sateisista malleista
+    const wetCodes = codeItems.filter((x) => x.v >= 50);
+    const wetCodeW = wetCodes.reduce((a, x) => a + x.w, 0);
+    const showerShare = wetCodeW ? wetCodes.filter((x) => SHOWER_CODES.has(x.v)).reduce((a, x) => a + x.w, 0) / wetCodeW : 0;
+    // Näkyvyys: vain osa malleista antaa sen; mediaani, kun vähintään kaksi mallia antaa arvon
+    const visItems = get('visibility').filter((x) => x.v >= 0);
+    const vis = visItems.length >= 2 ? wMedian(visItems) : null;
 
     // Sadesymboli vain, kun sade on todennäköisempää kuin ei (pop >= 0,5); sateen voimakkuus on sateisten mallien keskiarvo
     const symPrecip = pop >= 0.5 ? Math.max(precipWet, precip, 0.1) : 0;
@@ -328,7 +365,8 @@ export function blendForecast(results, { nowMs } = {}) {
       snowShare,
       thunderShare,
       frzShare,
-      sym: pickSymbol({ precip: symPrecip, cloud, snowShare, thunderShare, fogShare, rawPrecip: precip }),
+      vis,
+      sym: pickSymbol({ precip: symPrecip, cloud, snowShare, thunderShare, fogShare, rawPrecip: precip, hailShare, showerShare, frzShare, temp: T.value, vis, hum: HUM.value, wind: WIND.value ?? 0, gust: gust ?? 0 }),
       showers: pop >= 0.25 && pop < 0.5 && precip >= 0.05,
       isDay,
       spread: T.spread,
